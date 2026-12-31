@@ -152,4 +152,37 @@ class QualityGateEvaluatorTest {
     assertThat(r.failedCount()).isEqualTo(1);
     assertThat(r.passed()).isFalse();
   }
+
+  @Test
+  void gateOnAnUnavailableMetricFails() {
+    Map<String, Object> analysis =
+        Map.of(
+            "mfcqi_score",
+            0.9,
+            "metric_scores",
+            Map.of("security", 0.9),
+            "unavailable_metrics",
+            java.util.Set.of("Dependency Security"));
+    QualityGateResult metricGate =
+        new QualityGateEvaluator(gates("metrics:\n    dependency_security: 0.1"))
+            .evaluate(analysis);
+    assertThat(metricGate.passed()).isFalse();
+    assertThat(metricGate.metricResults().get(0).actualText()).isEqualTo("not measured");
+
+    assertThat(
+            new QualityGateEvaluator(gates("overall:\n    dependency_security: 0.1"))
+                .evaluate(analysis)
+                .passed())
+        .isFalse();
+    QualityGateResult other =
+        new QualityGateEvaluator(gates("metrics:\n    security: 0.8")).evaluate(analysis);
+    assertThat(other.passed()).isTrue();
+    assertThat(other.metricResults().get(0).actualText()).isEqualTo("0.900");
+  }
+
+  private static QualityGateConfig gates(String section) {
+    return QualityGateConfig.parse(
+        new ByteArrayInputStream(
+            ("quality_gates:\n  " + section + "\n").getBytes(StandardCharsets.UTF_8)));
+  }
 }

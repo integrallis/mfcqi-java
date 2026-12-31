@@ -1,5 +1,7 @@
 package com.integrallis.mfcqi.kotlin.internal
 
+import com.integrallis.mfcqi.core.ParseFailure
+import com.integrallis.mfcqi.core.SourceCoverage
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -47,7 +49,10 @@ internal data class KotlinFileAnalysis(
     }
 }
 
-internal data class KotlinAnalysis(val files: List<KotlinFileAnalysis>) {
+internal data class KotlinAnalysis(
+  val files: List<KotlinFileAnalysis>,
+  val coverage: SourceCoverage = SourceCoverage(files.size, emptyList()),
+) {
   val sourceLines: Int =
     files.sumOf { file ->
       file.source.lineSequence().count { line ->
@@ -64,6 +69,8 @@ internal data class KotlinAnalysis(val files: List<KotlinFileAnalysis>) {
 internal object PmdKotlinAnalysis {
   private data class CacheKey(val path: Path, val fingerprint: Long)
 
+  private const val ERROR_NODE = "Error"
+
   private val cache = ConcurrentHashMap<CacheKey, KotlinAnalysis>()
 
   fun analyze(codebase: Path): KotlinAnalysis {
@@ -71,7 +78,26 @@ internal object PmdKotlinAnalysis {
     val files = KotlinSourceFiles.find(root)
     val key = CacheKey(root, fingerprint(files))
     cache.keys.removeIf { it.path == root && it != key }
-    return cache.computeIfAbsent(key) { KotlinAnalysis(files.mapNotNull(::parse)) }
+    return cache.computeIfAbsent(key) { parseAll(root, files) }
+  }
+
+  private fun parseAll(root: Path, files: List<Path>): KotlinAnalysis {
+    val failures = ArrayList<ParseFailure>()
+    val parsed =
+      files.mapNotNull { file ->
+        val name = SourceCoverage.relativeName(root, file)
+        val result = runCatching { parse(file) }
+        val analysis = result.getOrNull()
+        // The parser recovers from invalid source and leaves error nodes in a truncated tree.
+        val error = analysis?.nodes?.firstOrNull { it.type == ERROR_NODE }
+        when {
+          analysis == null ->
+            failures += ParseFailure(name, 0, "unreadable: ${result.exceptionOrNull()}")
+          error != null -> failures += ParseFailure(name, error.beginLine, "syntax error")
+        }
+        analysis?.takeIf { error == null }
+      }
+    return KotlinAnalysis(parsed, SourceCoverage(files.size, failures))
   }
 
   private fun fingerprint(files: List<Path>): Long =
@@ -88,24 +114,19 @@ internal object PmdKotlinAnalysis {
         .getOrDefault(31L * hash + file.hashCode())
     }
 
-  private fun parse(path: Path): KotlinFileAnalysis? =
-    runCatching {
-        val source = Files.readString(path, StandardCharsets.UTF_8)
-        val language = KotlinLanguageModule.getInstance()
-        val properties = language.newPropertyBundle()
-        val processor = language.createProcessor(properties)
-        LanguageProcessorRegistry.singleton(processor).use { registry ->
-          TextDocument.create(
-              TextFile.forPath(path, StandardCharsets.UTF_8, language.defaultVersion)
-            )
-            .use { document ->
-              val task = Parser.ParserTask(document, SemanticErrorReporter.noop(), registry)
-              val root = processor.services().parser.parse(task)
-              KotlinFileAnalysis(path, source, flatten(root, source))
-            }
+  private fun parse(path: Path): KotlinFileAnalysis {
+    val source = Files.readString(path, StandardCharsets.UTF_8)
+    val language = KotlinLanguageModule.getInstance()
+    val processor = language.createProcessor(language.newPropertyBundle())
+    LanguageProcessorRegistry.singleton(processor).use { registry ->
+      TextDocument.create(TextFile.forPath(path, StandardCharsets.UTF_8, language.defaultVersion))
+        .use { document ->
+          val task = Parser.ParserTask(document, SemanticErrorReporter.noop(), registry)
+          val root = processor.services().parser.parse(task)
+          return KotlinFileAnalysis(path, source, flatten(root, source))
         }
-      }
-      .getOrElse { throw IllegalStateException("PMD could not parse Kotlin source: $path", it) }
+    }
+  }
 
   private fun flatten(root: Node, source: String): List<KotlinNodeFact> {
     val facts = ArrayList<KotlinNodeFact>()

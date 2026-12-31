@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -384,5 +385,85 @@ class MFCQICalculatorTest {
     public String getName() {
       return name;
     }
+  }
+
+  /** Scores 0.5, or cannot be measured. */
+  private static final class MeasuredStub extends Metric<Double> {
+    private final String name;
+    private final boolean available;
+
+    MeasuredStub(String name, boolean available) {
+      this.name = name;
+      this.available = available;
+    }
+
+    @Override
+    public Double extract(Path codebase) {
+      if (!available) {
+        throw new MetricUnavailableException("service unreachable");
+      }
+      return 0.5;
+    }
+
+    @Override
+    public java.util.List<String> warnings() {
+      return java.util.List.of("half scanned");
+    }
+
+    @Override
+    public double normalize(Double value) {
+      return value;
+    }
+
+    @Override
+    public double getWeight() {
+      return 1.0;
+    }
+
+    @Override
+    public String getName() {
+      return name;
+    }
+  }
+
+  private static MFCQICalculator measuredAndUnavailable() {
+    return MFCQICalculator.builder()
+        .addMetric(new MeasuredStub("measured", true))
+        .addMetric(new MeasuredStub("remote", false))
+        .build();
+  }
+
+  @Test
+  void unavailableMetricIsLeftOutOfTheScore(@TempDir Path tmp) throws Exception {
+    Files.writeString(tmp.resolve("A.java"), "class A {}");
+    MFCQICalculator calculator = measuredAndUnavailable();
+
+    Map<String, Double> scores = calculator.detailedMetrics(tmp);
+    assertThat(scores).containsOnlyKeys("measured", "mfcqi_score");
+    assertThat(scores.get("mfcqi_score")).isCloseTo(0.5, within(1e-9));
+    assertThat(calculator.unavailableMetrics()).containsExactly("remote");
+    assertThat(calculator.lastMetricStatuses().get("remote").status()).isEqualTo("unavailable");
+    assertThat(calculator.lastMetricStatuses().get("measured").warnings())
+        .containsExactly("half scanned");
+    assertThat(calculator.incompleteAnalysis())
+        .containsExactly(
+            "Incomplete: remote was not measured and is not in the score: service unreachable");
+  }
+
+  @Test
+  void unparsedFilesAreListedAndNothingParsedScoresZero(@TempDir Path tmp) throws Exception {
+    for (int i = 0; i < 7; i++) {
+      Files.writeString(tmp.resolve("Bad" + i + ".java"), "class {");
+    }
+    MFCQICalculator calculator = measuredAndUnavailable();
+    assertThat(calculator.calculate(tmp)).isZero();
+    assertThat(calculator.incompleteAnalysis())
+        .hasSize(8)
+        .startsWith("Incomplete: 7 of 7 files could not be parsed and are not in the score")
+        .contains("  (+2 more)");
+
+    Files.writeString(tmp.resolve("Good.java"), "class Good {}");
+    assertThat(calculator.calculate(tmp)).isCloseTo(0.5, within(1e-9));
+    assertThat(calculator.lastSourceCoverage().parsed()).isEqualTo(1);
   }
 }

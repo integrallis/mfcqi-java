@@ -128,10 +128,21 @@ public final class QualityGateResult {
     /**
      * Returns the metric's actual score.
      *
-     * @return the actual score
+     * @return the actual score, or {@code NaN} if the metric could not be measured
      */
     public double actual() {
       return actual;
+    }
+
+    /**
+     * Returns the actual score for display.
+     *
+     * @return the score with three decimals, or {@code not measured}
+     */
+    public String actualText() {
+      return Double.isNaN(actual)
+          ? "not measured"
+          : String.format(java.util.Locale.ROOT, "%.3f", actual);
     }
 
     /**

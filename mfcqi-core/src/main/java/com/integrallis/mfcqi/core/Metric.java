@@ -2,6 +2,7 @@ package com.integrallis.mfcqi.core;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Abstract base for all quality metrics. Follows the Template Method pattern: {@link
@@ -70,7 +71,16 @@ public abstract class Metric<T> {
   /** Hook called after the result is built. Default: no-op. */
   protected void postCalculate(MetricResult result) {}
 
-  /** Extract the raw metric value from the codebase. Primitive operation in the template method. */
+  /** Problems in the most recent {@link #extract} that did not prevent a score. Default: none. */
+  public List<String> warnings() {
+    return List.of();
+  }
+
+  /**
+   * Extract the raw metric value from the codebase. Primitive operation in the template method.
+   *
+   * @throws MetricUnavailableException if the metric could not be measured
+   */
   public abstract T extract(Path codebase);
 
   /** Map the raw value to {@code [0.0, 1.0]}. Primitive operation. */

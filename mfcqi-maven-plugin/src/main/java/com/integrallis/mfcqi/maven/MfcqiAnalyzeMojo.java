@@ -54,6 +54,7 @@ public class MfcqiAnalyzeMojo extends AbstractMojo {
     double score = detailed.getOrDefault("mfcqi_score", 0.0);
 
     getLog().info(String.format(Locale.ROOT, "MFCQI score: %.3f", score));
+    calculator.incompleteAnalysis().forEach(line -> getLog().warn(line));
     detailed.forEach(
         (name, value) -> {
           if (!"mfcqi_score".equals(name)) {
@@ -67,7 +68,7 @@ public class MfcqiAnalyzeMojo extends AbstractMojo {
         if (out.getParent() != null) {
           Files.createDirectories(out.getParent());
         }
-        Files.writeString(out, MetricJson.of(detailed), StandardCharsets.UTF_8);
+        Files.writeString(out, MetricJson.of(detailed, calculator), StandardCharsets.UTF_8);
         getLog().info("MFCQI JSON report written to " + out);
       } catch (IOException e) {
         throw new MojoExecutionException("Failed to write MFCQI JSON report to " + out, e);

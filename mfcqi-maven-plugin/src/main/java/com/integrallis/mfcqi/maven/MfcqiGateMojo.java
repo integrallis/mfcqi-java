@@ -72,6 +72,8 @@ public class MfcqiGateMojo extends AbstractMojo {
     Map<String, Object> analysisResult = new LinkedHashMap<>();
     analysisResult.put("mfcqi_score", overall);
     analysisResult.put("metric_scores", metricScores);
+    analysisResult.put("unavailable_metrics", calculator.unavailableMetrics());
+    calculator.incompleteAnalysis().forEach(line -> getLog().warn(line));
 
     QualityGateResult result = new QualityGateEvaluator(config).evaluate(analysisResult);
     for (QualityGateResult.MetricResult metric : result.metricResults()) {
@@ -79,10 +81,10 @@ public class MfcqiGateMojo extends AbstractMojo {
           .info(
               String.format(
                   Locale.ROOT,
-                  "  [%s] %-28s %.3f (>= %.3f)",
+                  "  [%s] %-28s %s (>= %.3f)",
                   metric.passed() ? "PASS" : "FAIL",
                   metric.metric(),
-                  metric.actual(),
+                  metric.actualText(),
                   metric.threshold()));
     }
 

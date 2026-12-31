@@ -1,7 +1,9 @@
 package com.integrallis.mfcqi.depssecurity;
 
 import com.integrallis.mfcqi.core.Metric;
+import com.integrallis.mfcqi.core.MetricUnavailableException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -35,7 +37,10 @@ public final class DependencySecurityMetric extends Metric<Double> {
   /** Normalization decay constant — verbatim from Python's {@code threshold = 5.0}. */
   static final double DECAY_THRESHOLD = 5.0;
 
+  private static final int MAX_CONSECUTIVE_FAILURES = 3;
+
   private final VulnerabilityScanner scanner;
+  private volatile List<String> warnings = List.of();
 
   /** Creates a metric backed by the default {@link OsvVulnerabilityScanner}. */
   public DependencySecurityMetric() {
@@ -69,17 +74,37 @@ public final class DependencySecurityMetric extends Metric<Double> {
 
   @Override
   public Double extract(Path codebase) {
+    warnings = List.of();
     List<Dependency> deps = DependencyExtractor.extractAll(codebase);
     if (deps.isEmpty()) {
       // Mirrors Python: `if not dependency_files: return 0.0`. No deps to scan = no risk surface.
       return 0.0;
     }
     double weighted = 0.0;
+    int consecutiveFailures = 0;
+    List<String> failures = new ArrayList<>();
     for (Dependency d : deps) {
-      List<Vulnerability> vulns = scanner.scan(d);
-      weighted += vulns.size() * VULN_WEIGHT;
+      try {
+        weighted += scanner.scan(d).size() * VULN_WEIGHT;
+        consecutiveFailures = 0;
+      } catch (VulnerabilityScanException e) {
+        failures.add(d + ": " + e.getMessage());
+        if (++consecutiveFailures == MAX_CONSECUTIVE_FAILURES) {
+          break; // The service is down; do not wait for a timeout per dependency.
+        }
+      }
+    }
+    warnings = List.copyOf(failures);
+    if (weighted == 0.0 && !failures.isEmpty()) {
+      // An unfinished scan is no evidence that the dependencies are safe.
+      throw new MetricUnavailableException("dependency scan failed; " + failures.get(0));
     }
     return weighted;
+  }
+
+  @Override
+  public List<String> warnings() {
+    return warnings;
   }
 
   @Override

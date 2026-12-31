@@ -1,8 +1,10 @@
 package com.integrallis.mfcqi.depssecurity;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
+import com.integrallis.mfcqi.core.MetricUnavailableException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -97,5 +99,72 @@ class DependencySecurityMetricTest {
     DependencySecurityMetric metric = new DependencySecurityMetric(scanner);
     // 3 vulns total * weight 2.0 = 6.0
     assertThat(metric.extract(tmp)).isCloseTo(6.0, within(1e-9));
+  }
+
+  private static void writePom(Path dir, String... artifacts) throws Exception {
+    StringBuilder pom = new StringBuilder("<project><dependencies>");
+    for (String artifact : artifacts) {
+      pom.append("<dependency><groupId>g</groupId><artifactId>")
+          .append(artifact)
+          .append("</artifactId><version>1</version></dependency>");
+    }
+    Files.writeString(
+        Files.createDirectories(dir).resolve("pom.xml"),
+        pom.append("</dependencies></project>").toString());
+  }
+
+  /** "bad" is vulnerable, "down" cannot be looked up, anything else is clean. */
+  private static List<Vulnerability> scripted(Dependency dependency) {
+    if (dependency.packageName().contains("down")) {
+      throw new VulnerabilityScanException("service down", null);
+    }
+    return dependency.packageName().contains("bad")
+        ? List.of(new Vulnerability("CVE-1", ""))
+        : List.of();
+  }
+
+  @Test
+  void failedScanIsUnavailableNotPerfect(@TempDir Path tmp) throws Exception {
+    writePom(tmp, "clean", "down");
+    DependencySecurityMetric metric =
+        new DependencySecurityMetric(DependencySecurityMetricTest::scripted);
+    assertThatThrownBy(() -> metric.extract(tmp))
+        .isInstanceOf(MetricUnavailableException.class)
+        .hasMessageContaining("service down");
+  }
+
+  @Test
+  void knownVulnerabilitiesCountEvenIfAnotherLookupFails(@TempDir Path tmp) throws Exception {
+    writePom(tmp, "down", "bad");
+    DependencySecurityMetric metric =
+        new DependencySecurityMetric(DependencySecurityMetricTest::scripted);
+    assertThat(metric.extract(tmp)).isEqualTo(2.0);
+    assertThat(metric.warnings()).hasSize(1);
+
+    writePom(tmp, "clean");
+    assertThat(metric.extract(tmp)).isZero();
+    assertThat(metric.warnings()).isEmpty();
+  }
+
+  @Test
+  void stopsAskingAServiceThatIsDown(@TempDir Path tmp) throws Exception {
+    writePom(tmp, "down1", "down2", "down3", "down4", "down5");
+    int[] calls = {0};
+    DependencySecurityMetric metric =
+        new DependencySecurityMetric(
+            dependency -> {
+              calls[0]++;
+              return scripted(dependency);
+            });
+    assertThatThrownBy(() -> metric.extract(tmp)).isInstanceOf(MetricUnavailableException.class);
+    assertThat(calls[0]).isEqualTo(3);
+  }
+
+  @Test
+  void ignoresManifestsInBuildOutput(@TempDir Path tmp) throws Exception {
+    writePom(tmp, "clean");
+    writePom(tmp.resolve("target/classes"), "bad");
+    assertThat(new DependencySecurityMetric(DependencySecurityMetricTest::scripted).extract(tmp))
+        .isZero();
   }
 }

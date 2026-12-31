@@ -4,13 +4,17 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -33,15 +37,20 @@ public final class MFCQICalculator {
   /** Floor applied to each value before multiplying — matches Python reference. */
   static final double GEOMETRIC_MEAN_FLOOR = 0.1;
 
+  private static final int MAX_LISTED_FAILURES = 5;
+
   private final Map<String, Metric<?>> metrics;
   private final java.util.function.Predicate<Path> analyzableSource;
   private final int parallelism;
+  private final Function<Path, SourceCoverage> sourceCoverage;
   private volatile Map<String, MetricStatus> lastMetricStatuses = Collections.emptyMap();
+  private volatile SourceCoverage lastSourceCoverage = SourceCoverage.NONE;
 
   private MFCQICalculator(Builder b) {
     this.metrics = Collections.unmodifiableMap(new LinkedHashMap<>(b.metrics));
     this.analyzableSource = b.analyzableSource;
     this.parallelism = b.parallelism;
+    this.sourceCoverage = b.sourceCoverage;
   }
 
   /**
@@ -63,6 +72,7 @@ public final class MFCQICalculator {
   public double calculate(Path codebase) {
     if (codebase == null || hasNoAnalyzableSource(codebase)) {
       lastMetricStatuses = Collections.emptyMap();
+      lastSourceCoverage = SourceCoverage.NONE;
       // Mirrors mfcqi/calculator.py:115 — empty codebases get 0.0, not a partial score from
       // metrics that happen to default to 1.0 on no input.
       return 0.0;
@@ -75,12 +85,14 @@ public final class MFCQICalculator {
 
   /**
    * Per-metric breakdown plus the overall {@code mfcqi_score} entry, mirroring {@code
-   * MFCQICalculator.get_detailed_metrics} in Python.
+   * MFCQICalculator.get_detailed_metrics} in Python. Metrics that could not be measured are absent;
+   * see {@link #unavailableMetrics()}.
    */
   public Map<String, Double> detailedMetrics(Path codebase) {
     Map<String, Double> out = new LinkedHashMap<>();
     if (codebase == null || hasNoAnalyzableSource(codebase)) {
       lastMetricStatuses = Collections.emptyMap();
+      lastSourceCoverage = SourceCoverage.NONE;
       // Empty codebase: emit the standard set of metric keys with 0.0 each so the JSON/SARIF
       // schema is stable. Mirrors Python's get_detailed_metrics empty-path branch.
       for (Metric<?> m : metrics.values()) {
@@ -105,11 +117,68 @@ public final class MFCQICalculator {
     return lastMetricStatuses;
   }
 
+  /** How much of the source the most recent calculation could parse. */
+  public SourceCoverage lastSourceCoverage() {
+    return lastSourceCoverage;
+  }
+
+  /** Metrics the most recent calculation could not measure, and so left out of the score. */
+  public Set<String> unavailableMetrics() {
+    Set<String> names = new LinkedHashSet<>();
+    lastMetricStatuses.forEach(
+        (name, status) -> {
+          if (status.isUnavailable()) {
+            names.add(name);
+          }
+        });
+    return names;
+  }
+
+  /**
+   * Describes what the most recent score is missing: files that could not be parsed and metrics
+   * that could not be measured. Empty when the analysis was complete.
+   *
+   * @return lines of plain text, ready to print
+   */
+  public List<String> incompleteAnalysis() {
+    List<String> lines = new ArrayList<>();
+    List<ParseFailure> failures = lastSourceCoverage.failures();
+    if (!failures.isEmpty()) {
+      lines.add(
+          String.format(
+              Locale.ROOT,
+              "Incomplete: %d of %d files could not be parsed and are not in the score",
+              failures.size(),
+              lastSourceCoverage.discovered()));
+      failures.stream().limit(MAX_LISTED_FAILURES).forEach(failure -> lines.add("  " + failure));
+      if (failures.size() > MAX_LISTED_FAILURES) {
+        lines.add("  (+" + (failures.size() - MAX_LISTED_FAILURES) + " more)");
+      }
+    }
+    lastMetricStatuses.forEach(
+        (name, status) -> {
+          if (status.isUnavailable()) {
+            lines.add(
+                "Incomplete: "
+                    + name
+                    + " was not measured and is not in the score: "
+                    + status.error());
+          }
+        });
+    return lines;
+  }
+
   private Map<String, Double> metricScores(Path codebase) {
+    lastSourceCoverage = sourceCoverage.apply(codebase);
     Map<String, MetricStatus> statuses = evaluate(codebase);
     lastMetricStatuses = Collections.unmodifiableMap(statuses);
     Map<String, Double> out = new LinkedHashMap<>();
-    statuses.forEach((name, status) -> out.put(name, status.normalizedValue()));
+    statuses.forEach(
+        (name, status) -> {
+          if (!status.isUnavailable()) {
+            out.put(name, status.normalizedValue());
+          }
+        });
     return out;
   }
 
@@ -155,7 +224,10 @@ public final class MFCQICalculator {
   private static <T> MetricStatus safeEvaluate(Metric<T> metric, Path codebase) {
     try {
       T raw = metric.extract(codebase);
-      return MetricStatus.ok(raw, clamp01(metric.normalize(raw)));
+      return MetricStatus.ok(raw, clamp01(metric.normalize(raw)), metric.warnings());
+    } catch (MetricUnavailableException e) {
+      LOG.debug("Metric '{}' unavailable", metric.getName(), e);
+      return MetricStatus.unavailable(e);
     } catch (RuntimeException e) {
       LOG.debug("Metric '{}' failed; using 0.0", metric.getName(), e);
       return MetricStatus.failed(e);
@@ -183,6 +255,10 @@ public final class MFCQICalculator {
   }
 
   private double overallScore(Map<String, Double> scores) {
+    if (lastSourceCoverage.discovered() > 0 && lastSourceCoverage.parsed() == 0) {
+      // Nothing was analyzed, and metrics default to perfect scores on no input.
+      return 0.0;
+    }
     List<Double> weights = new ArrayList<>();
     for (String name : scores.keySet()) {
       weights.add(metrics.get(name).getWeight());
@@ -216,6 +292,7 @@ public final class MFCQICalculator {
     private java.util.function.Predicate<Path> analyzableSource =
         MFCQICalculator::javaSourcePresent;
     private int parallelism = 1;
+    private Function<Path, SourceCoverage> sourceCoverage = SourceCoverage::ofJava;
 
     private Builder() {}
 
@@ -229,6 +306,18 @@ public final class MFCQICalculator {
      */
     public Builder analyzableSource(java.util.function.Predicate<Path> detector) {
       this.analyzableSource = Objects.requireNonNull(detector, "detector");
+      return this;
+    }
+
+    /**
+     * Sets how to find out which source files can be parsed. Defaults to {@link
+     * SourceCoverage#ofJava}.
+     *
+     * @param coverage measures a codebase
+     * @return this builder, for chaining
+     */
+    public Builder sourceCoverage(Function<Path, SourceCoverage> coverage) {
+      this.sourceCoverage = Objects.requireNonNull(coverage, "coverage");
       return this;
     }
 

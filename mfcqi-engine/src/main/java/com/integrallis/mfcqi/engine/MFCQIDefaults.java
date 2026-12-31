@@ -3,6 +3,7 @@ package com.integrallis.mfcqi.engine;
 import com.integrallis.mfcqi.core.JavaSourceFiles;
 import com.integrallis.mfcqi.core.MFCQICalculator;
 import com.integrallis.mfcqi.core.Metric;
+import com.integrallis.mfcqi.core.SourceCoverage;
 import com.integrallis.mfcqi.depssecurity.DependencySecurityMetric;
 import com.integrallis.mfcqi.duplication.CodeDuplication;
 import com.integrallis.mfcqi.kotlin.KotlinMetrics;
@@ -103,7 +104,9 @@ public final class MFCQIDefaults {
   private static MFCQICalculator.Builder kotlinBuilder(int parallelism) {
     MFCQICalculator.Builder builder = MFCQICalculator.builder().parallelism(parallelism);
     KotlinMetrics.all().forEach(builder::addMetric);
-    return addSharedMetrics(builder).analyzableSource(KotlinMetrics::hasSource);
+    return addSharedMetrics(builder)
+        .analyzableSource(KotlinMetrics::hasSource)
+        .sourceCoverage(KotlinMetrics::coverage);
   }
 
   private static MFCQICalculator.Builder mixedBuilder(int parallelism) {
@@ -124,7 +127,8 @@ public final class MFCQIDefaults {
     }
     return addSharedMetrics(builder)
         .analyzableSource(
-            path -> !JavaSourceFiles.findAll(path).isEmpty() || KotlinMetrics.hasSource(path));
+            path -> !JavaSourceFiles.findAll(path).isEmpty() || KotlinMetrics.hasSource(path))
+        .sourceCoverage(path -> SourceCoverage.ofJava(path).plus(KotlinMetrics.coverage(path)));
   }
 
   private static MFCQICalculator.Builder builderFor(Path path, int parallelism) {

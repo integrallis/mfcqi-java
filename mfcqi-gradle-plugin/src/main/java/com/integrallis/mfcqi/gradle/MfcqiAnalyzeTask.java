@@ -57,6 +57,7 @@ public abstract class MfcqiAnalyzeTask extends DefaultTask {
     double score = detailed.getOrDefault("mfcqi_score", 0.0);
 
     getLogger().lifecycle("MFCQI score: {}", String.format(Locale.ROOT, "%.3f", score));
+    calculator.incompleteAnalysis().forEach(line -> getLogger().warn(line));
     detailed.forEach(
         (name, value) -> {
           if (!"mfcqi_score".equals(name)) {
@@ -71,7 +72,9 @@ public abstract class MfcqiAnalyzeTask extends DefaultTask {
           Files.createDirectories(out.getParent());
         }
         Files.writeString(
-            out, com.integrallis.mfcqi.engine.MetricJson.of(detailed), StandardCharsets.UTF_8);
+            out,
+            com.integrallis.mfcqi.engine.MetricJson.of(detailed, calculator),
+            StandardCharsets.UTF_8);
         getLogger().lifecycle("MFCQI JSON report written to {}", out);
       } catch (IOException e) {
         throw new GradleException("Failed to write MFCQI JSON report to " + out, e);
