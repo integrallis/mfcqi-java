@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
+**Scores change for most code, mostly upward. Review `--min-score` and quality gate thresholds when
+upgrading.** Released together with the Python edition 0.0.7, which uses the same scoring.
+
 ### Added
 - Architecture analysis: dependency cycles and propagation cost for modules and packages, in terminal
   and JSON output. Informational only; it does not affect the score.
