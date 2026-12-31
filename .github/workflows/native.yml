@@ -3,7 +3,7 @@ name: Native Binaries
 # Builds the GraalVM native-image CLI for each platform and attaches the binaries to a release.
 # GitHub-hosted runners cover the four mainstream targets (no cross-compilation needed):
 #   ubuntu-latest -> linux x86_64   |   macos-13 -> macOS x86_64 (Intel)
-#   macos-14      -> macOS aarch64  |   windows-latest -> windows x86_64
+#   macos-15      -> macOS aarch64  |   windows-latest -> windows x86_64
 #
 # Triggered automatically after a release is published, and manually for a given tag (the release
 # workflow also dispatches it). Each job uploads e.g. `mfcqi-linux-x86_64` to the release.
@@ -34,7 +34,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, label: linux-x86_64, ext: "" }
-          - { os: macos-14, label: macos-aarch64, ext: "" }
+          - { os: macos-15, label: macos-aarch64, ext: "" }
           - { os: windows-latest, label: windows-x86_64, ext: ".exe" }
           # macOS Intel (macos-13) is intentionally omitted — GraalVM Intel-mac runners are scarce
           # and block the pipeline; Intel-mac users can use the JVM zip or build from source.

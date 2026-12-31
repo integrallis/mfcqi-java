@@ -123,7 +123,7 @@ MFCQI_PARALLELISM=4 scripts/smoke-real-repos.sh
 ```
 
 GraalVM native-image **cannot cross-compile**, so each binary is built on its own platform. CI
-covers linux-x64 (ubuntu), macos-arm64 (macos-14), and windows-x64. **macOS Intel** is omitted
+covers linux-x64 (ubuntu), macos-arm64 (macos-15), and windows-x64. **macOS Intel** is omitted
 (GitHub Intel-mac runners are scarce/unreliable); after `native.yml` finishes, a maintainer builds
 it on Intel hardware with [`scripts/build-macos-intel.sh`](scripts/build-macos-intel.sh). The script
 uploads the binary and updates the Homebrew tap, after which Homebrew, `install.sh`, and direct
