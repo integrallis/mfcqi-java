@@ -97,4 +97,25 @@ class SecretsExposureMetricTest {
     assertThat(SecretsExposureMetric.shouldSkip("/repo/tests/Helper.java")).isTrue();
     assertThat(SecretsExposureMetric.shouldSkip("/repo/src/main/Real.java")).isFalse();
   }
+
+  @Test
+  void extract_ignoresGeneratedAndDependencyDirectories(@TempDir Path tmp) throws Exception {
+    for (String dir :
+        new String[] {"build/reports", "module/target/classes", "node_modules/x", ".git/x"}) {
+      Files.writeString(
+          Files.createDirectories(tmp.resolve(dir)).resolve("Out.txt"),
+          "key = \"AKIAIOSFODNN7EXAMPLE\"");
+    }
+    assertThat(metric.extract(tmp)).isEqualTo(0.0);
+  }
+
+  @Test
+  void extract_stillScansHiddenConfigurationAndRootsNamedBuild(@TempDir Path tmp) throws Exception {
+    Path root = Files.createDirectories(tmp.resolve("build/app"));
+    Files.writeString(root.resolve("local.env"), "KEY=AKIAIOSFODNN7EXAMPLE");
+    Files.writeString(root.resolve(".env"), "KEY=AKIAIOSFODNN7EXAMPLE");
+    Path workflows = Files.createDirectories(root.resolve(".github/workflows"));
+    Files.writeString(workflows.resolve("ci.yml"), "key: AKIAIOSFODNN7EXAMPLE");
+    assertThat(metric.extract(root)).isEqualTo(3.0);
+  }
 }
