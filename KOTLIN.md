@@ -56,10 +56,11 @@ metrics once.
 
 ## Implementation
 
-Kotlin parsing and duplication detection use
-[PMD 7's Kotlin support](https://docs.pmd-code.org/latest/pmd_languages_kotlin.html), which is based
-on the official Kotlin grammar. MFCQI calculates its metric formulas over PMD's typed AST and uses
-PMD CPD for duplication detection. A fingerprinted immutable analysis cache is shared by concurrently
+Kotlin parsing uses [PMD 7's Kotlin support](https://docs.pmd-code.org/latest/pmd_languages_kotlin.html),
+which is based on the official Kotlin grammar. MFCQI calculates its metric formulas over PMD's typed
+AST. Duplication detection and smell scoring are shared with the Java edition, and Kotlin
+translations of the cross-language test programs are scored against the Python edition's results.
+A fingerprinted immutable analysis cache is shared by concurrently
 executing metrics, so `--parallelism` does not parse the repository once per metric.
 
 PMD does not embed the Kotlin compiler, and the implementation is verified as part of the GraalVM

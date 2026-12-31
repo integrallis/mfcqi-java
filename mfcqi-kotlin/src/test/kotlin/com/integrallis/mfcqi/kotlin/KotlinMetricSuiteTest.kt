@@ -101,6 +101,28 @@ class KotlinMetricSuiteTest {
   }
 
   @Test
+  fun documentationCountsPublicApi(@TempDir dir: Path) {
+    fun coverage(source: String) = raw(dir, "Documentation Coverage", source)
+    assertThat(coverage("package p\n/** A. */\nclass A(private val x: Int)")).isEqualTo(100.0)
+    assertThat(coverage("/** A. */\n@Ann class A {\n fun f() = 1 }")).isEqualTo(200.0 / 3)
+    val notApi = "private fun g() = 1\n override fun h() { fun local() = 1 }"
+    assertThat(coverage("/** A. */\nobject A {\n $notApi }")).isEqualTo(100.0)
+    assertThat(coverage("/* A. */\nclass A { val s = \"/** no */\" }")).isEqualTo(0.0)
+  }
+
+  @Test
+  fun cognitiveComplexitySkipsTestSourceSets(@TempDir dir: Path) {
+    val cognitive = KotlinMetrics.all().single { it.name == "Cognitive Complexity" }
+    val source = "fun f(a: Int) { if (a > 1) g() }"
+    for (folder in listOf("src/test/kotlin", "src/commonTest/kotlin")) {
+      Files.writeString(Files.createDirectories(dir.resolve(folder)).resolve("A.kt"), source)
+    }
+    assertThat(cognitive.calculate(dir).rawValue()).isEqualTo(0.0)
+    Files.writeString(dir.resolve("B.kt"), source)
+    assertThat(cognitive.calculate(dir).rawValue()).isEqualTo(1.0)
+  }
+
+  @Test
   fun lcomCountsUnrelatedMethodGroups(@TempDir dir: Path) {
     val lcom = "Lack of Cohesion of Methods"
     val related = "fun a() = x + 1\n fun b(): Int { return x + 2 }\n"

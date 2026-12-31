@@ -29,25 +29,30 @@ internal object KotlinLines {
   fun code(file: KotlinFileAnalysis): Int = tokens(file).map { it.beginLine }.toSet().size
 
   /** Physical lines covered by comments other than KDoc, which Documentation Coverage scores. */
-  fun comments(file: KotlinFileAnalysis): Int {
-    val lines = mutableSetOf<Int>()
-    fun scan(from: Int, to: Int) {
-      if (from >= to) return
-      COMMENT.findAll(file.source.substring(from, to))
-        .filterNot { it.value.startsWith("/**") && it.value != "/**/" }
-        .forEach {
-          val first = lineAt(file.source, from + it.range.first)
-          lines += first..first + it.value.count { char -> char == '\n' }
-        }
-    }
-    // Looking only between code tokens keeps "//" inside string literals out.
-    var end = 0
-    tokens(file).forEach {
-      scan(end, it.start)
-      end = maxOf(end, it.end)
-    }
-    scan(end, file.source.length)
-    return lines.size
+  fun comments(file: KotlinFileAnalysis): Int =
+    commentsByOffset(file)
+      .filterNot { (_, text) -> KotlinDocumentation.isKdoc(text) }
+      .flatMap { (offset, text) ->
+        val first = lineAt(file.source, offset)
+        first..first + text.count { it == '\n' }
+      }
+      .toSet()
+      .size
+
+  fun commentTexts(file: KotlinFileAnalysis): List<String> =
+    commentsByOffset(file).map { it.second }
+
+  /** Looking only between code tokens keeps comment markers inside string literals out. */
+  private fun commentsByOffset(file: KotlinFileAnalysis): List<Pair<Int, String>> {
+    val tokens = tokens(file)
+    val starts = listOf(0) + tokens.map { it.end }
+    val ends = tokens.map { it.start } + file.source.length
+    return starts
+      .zip(ends)
+      .filter { (from, to) -> from < to }
+      .flatMap { (from, to) ->
+        COMMENT.findAll(file.source.substring(from, to)).map { from + it.range.first to it.value }
+      }
   }
 
   /** Logical lines: statements, clauses, and declarations. */
@@ -76,7 +81,7 @@ internal object KotlinLines {
 
   private fun ifExpression(node: KotlinNodeFact, value: Boolean): Int {
     val branches = node.children.filter { it.type == "ControlStructureBody" }
-    val conditional = value && branches.none { it.unwrap().type == "Block" }
+    val conditional = value && isConditionalValue(node)
     val elseBranch = node.children.dropWhile { it.text != "else" }.find { it in branches }
     val plainElse = elseBranch != null && elseBranch.unwrap().type != "IfExpression"
     return (if (plainElse && !conditional) 1 else 0) +

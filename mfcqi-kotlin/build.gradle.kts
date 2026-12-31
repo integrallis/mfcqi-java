@@ -2,7 +2,7 @@ plugins {
     kotlin("jvm") version "2.4.0"
 }
 
-description = "Kotlin source metrics backed by PMD's official Kotlin grammar and CPD engine"
+description = "Kotlin source metrics backed by PMD's official Kotlin grammar"
 
 kotlin {
     jvmToolchain(21) // compile on a GraalVM/JDK 21 toolchain
@@ -14,7 +14,10 @@ kotlin {
 
 dependencies {
     "api"(project(":mfcqi-core"))
-    // PMD supplies its official Kotlin grammar AST and battle-tested CPD engine.
+    // Line-based duplication and smell scoring are shared with the Java edition.
+    "implementation"(project(":mfcqi-duplication"))
+    "implementation"(project(":mfcqi-smells"))
+    // PMD supplies its official Kotlin grammar AST.
     "implementation"("net.sourceforge.pmd:pmd-kotlin:7.24.0")
 }
 
