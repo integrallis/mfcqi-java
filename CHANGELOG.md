@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kotlin Halstead counts the same constructs as Java and Python instead of every token, and Kotlin
   Maintainability Index uses logical lines and excludes KDoc. Both now use the shared curves without
   a x5 correction, so Kotlin scores change.
+- Kotlin duplication, documentation, code smells, and cognitive complexity follow the same rules as
+  Java, which raises most Kotlin scores: duplication compares lines instead of runs of 10 tokens;
+  a private constructor property no longer hides a class from documentation coverage; `when` with a
+  subject is free, as `switch` is; and god classes, deep inheritance, high coupling, and test smells
+  are detected.
 - Scores change to agree with the Python edition on equivalent code: Halstead counts the same
   constructs as radon (replacing the x5 correction), Maintainability Index uses logical lines and
   excludes Javadoc, duplication ignores punctuation-only lines, LCOM follows helper calls, CBO

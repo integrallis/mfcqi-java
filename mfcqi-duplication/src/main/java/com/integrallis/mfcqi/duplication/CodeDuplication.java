@@ -14,7 +14,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,6 +64,21 @@ public final class CodeDuplication extends Metric<Double> {
   // Verbatim from Python: r"\b[a-zA-Z_][a-zA-Z0-9_]*\s*=" -> VAR =
   private static final Pattern INTRA_ASSIGN = Pattern.compile("\\b[a-zA-Z_][a-zA-Z0-9_]*\\s*=");
 
+  private final Function<Path, List<Path>> sourceFinder;
+
+  /** Measures duplication in Java sources. */
+  public CodeDuplication() {
+    this(JavaSourceFiles::findAll);
+  }
+
+  /**
+   * Measures duplication in the files returned by {@code sourceFinder}, for any language with
+   * {@code //} comments.
+   */
+  public CodeDuplication(Function<Path, List<Path>> sourceFinder) {
+    this.sourceFinder = Objects.requireNonNull(sourceFinder, "sourceFinder");
+  }
+
   @Override
   protected boolean validateCodebase(Path codebase) {
     return codebase != null && (Files.isDirectory(codebase) || Files.isRegularFile(codebase));
@@ -69,7 +86,7 @@ public final class CodeDuplication extends Metric<Double> {
 
   @Override
   public Double extract(Path codebase) {
-    List<Path> files = JavaSourceFiles.findAll(codebase);
+    List<Path> files = sourceFinder.apply(codebase);
     if (files.isEmpty()) {
       return 0.0;
     }

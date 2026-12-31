@@ -12,6 +12,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Code Smell Density — weighted smell count per 1K lines of code, normalized to {@code [0, 1]}.
@@ -31,12 +32,19 @@ public final class CodeSmellDensity extends Metric<Double> {
 
   private final List<SmellDetector> detectors;
   private final SmellAggregator aggregator;
+  private final Function<Path, List<Path>> sourceFinder;
 
   public CodeSmellDensity() {
     this(Collections.emptyList());
   }
 
   public CodeSmellDensity(List<SmellDetector> detectors) {
+    this(detectors, JavaSourceFiles::findAll);
+  }
+
+  /** Relates the smells found by {@code detectors} to the size of the files they examine. */
+  public CodeSmellDensity(List<SmellDetector> detectors, Function<Path, List<Path>> sourceFinder) {
+    this.sourceFinder = Objects.requireNonNull(sourceFinder, "sourceFinder");
     this.detectors = Collections.unmodifiableList(Objects.requireNonNull(detectors, "detectors"));
     this.aggregator = new SmellAggregator(this.detectors);
   }
@@ -68,7 +76,7 @@ public final class CodeSmellDensity extends Metric<Double> {
       double w = categoryWeights.getOrDefault(e.getKey(), 0.35);
       total += e.getValue() * w;
     }
-    int loc = countLinesOfCode(codebase);
+    int loc = countLinesOfCode(sourceFinder.apply(codebase));
     if (loc == 0) {
       return 0.0;
     }
@@ -127,9 +135,9 @@ public final class CodeSmellDensity extends Metric<Double> {
   }
 
   /** Port of Python's {@code _count_lines_of_code} adapted for Java line-comment marker. */
-  static int countLinesOfCode(Path codebase) {
+  static int countLinesOfCode(List<Path> files) {
     int total = 0;
-    for (Path file : JavaSourceFiles.findAll(codebase)) {
+    for (Path file : files) {
       try {
         for (String line :
             new String(Files.readAllBytes(file), StandardCharsets.UTF_8).split("\\r?\\n", -1)) {

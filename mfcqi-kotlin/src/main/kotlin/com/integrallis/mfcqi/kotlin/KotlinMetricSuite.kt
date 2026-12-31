@@ -2,11 +2,12 @@ package com.integrallis.mfcqi.kotlin
 
 import com.integrallis.mfcqi.core.Metric
 import com.integrallis.mfcqi.kotlin.internal.KotlinAnalysis
+import com.integrallis.mfcqi.kotlin.internal.KotlinCognitive
+import com.integrallis.mfcqi.kotlin.internal.KotlinDocumentation
 import com.integrallis.mfcqi.kotlin.internal.KotlinFileAnalysis
 import com.integrallis.mfcqi.kotlin.internal.KotlinHalstead
 import com.integrallis.mfcqi.kotlin.internal.KotlinLines
 import com.integrallis.mfcqi.kotlin.internal.KotlinNodeFact
-import com.integrallis.mfcqi.kotlin.internal.KotlinSourceFiles
 import com.integrallis.mfcqi.kotlin.internal.PmdKotlinAnalysis
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,10 +18,6 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
-import net.sourceforge.pmd.cpd.CPDConfiguration
-import net.sourceforge.pmd.cpd.CpdAnalysis
-import net.sourceforge.pmd.lang.LanguageRegistry
-import net.sourceforge.pmd.lang.kotlin.KotlinLanguageModule
 
 internal abstract class KotlinDoubleMetric(
   private val metricName: String,
@@ -38,24 +35,12 @@ internal abstract class KotlinDoubleMetric(
 
 internal class KotlinCognitiveComplexity : KotlinDoubleMetric("Cognitive Complexity", 0.75) {
   override fun extract(codebase: Path): Double {
-    val values =
-      analysis(codebase).files.flatMap { file ->
-        file.nodes("FunctionDeclaration").map { function ->
-          val decisions = decisionNodes(file, function)
-          decisions
-            .sumOf { decision ->
-              1 +
-                decisions.count { parent ->
-                  parent !== decision &&
-                    parent.start <= decision.start &&
-                    parent.end >= decision.end &&
-                    (parent.start < decision.start || parent.end > decision.end)
-                }
-            }
-            .toDouble()
-        }
-      }
-    return values.averageOrZero()
+    val complexities =
+      analysis(codebase)
+        .files
+        .filterNot { isInTestDirectory(codebase, it.path) }
+        .flatMap(KotlinCognitive::complexities)
+    return complexities.map(Int::toDouble).averageOrZero()
   }
 
   override fun normalize(value: Double?): Double {
@@ -111,60 +96,10 @@ internal class KotlinMaintainabilityIndex : KotlinDoubleMetric("Maintainability 
   }
 }
 
-internal class KotlinCodeDuplication : KotlinDoubleMetric("Code Duplication", 0.6) {
-  override fun extract(codebase: Path): Double {
-    val files = KotlinSourceFiles.find(codebase)
-    if (files.isEmpty()) return 0.0
-    val language = KotlinLanguageModule.getInstance()
-    val config = CPDConfiguration(LanguageRegistry.singleton(language))
-    config.minimumTileSize = 10
-    config.setOnlyRecognizeLanguage(language)
-    val duplicated = mutableSetOf<String>()
-    CpdAnalysis.create(config).use { cpd ->
-      files.forEach { cpd.files().addFile(it, language) }
-      cpd.performAnalysis { report ->
-        report.matches.forEach { match ->
-          match.forEach { mark ->
-            val location = mark.location
-            for (line in location.startLine..location.endLine) {
-              duplicated += "${location.fileId.absolutePath}:$line"
-            }
-          }
-        }
-      }
-    }
-    val total = files.sumOf { runCatching { Files.readAllLines(it).size }.getOrDefault(0) }
-    return if (total == 0) 0.0 else duplicated.size * 100.0 / total
-  }
-
-  override fun normalize(value: Double?): Double {
-    val v = value ?: return 1.0
-    return when {
-      v <= 0.0 -> 1.0
-      v >= 50.0 -> 0.0
-      v <= 5.0 -> 1.0 - v / 50.0
-      v <= 15.0 -> 0.9 - (v - 5.0) / 10.0 * 0.4
-      v <= 30.0 -> 0.5 - (v - 15.0) / 15.0 * 0.4
-      else -> max(0.0, 0.1 - (v - 30.0) / 20.0 * 0.1)
-    }
-  }
-}
-
 internal class KotlinDocumentationCoverage : KotlinDoubleMetric("Documentation Coverage", 0.4) {
   override fun extract(codebase: Path): Double {
-    var total = 0
-    var documented = 0
-    analysis(codebase).files.forEach { file ->
-      total++
-      if (file.source.trimStart().startsWith("/**")) documented++
-      (file.nodes("ClassDeclaration") + file.nodes("FunctionDeclaration"))
-        .filterNot { hasNonPublicModifier(it.text) }
-        .forEach {
-          total++
-          if (hasKdoc(file.source, it.start)) documented++
-        }
-    }
-    return if (total == 0) 0.0 else documented * 100.0 / total
+    val items = analysis(codebase).files.flatMap(KotlinDocumentation::coverage)
+    return if (items.isEmpty()) 0.0 else items.count { it } * 100.0 / items.size
   }
 
   override fun normalize(value: Double?): Double = ((value ?: 0.0) / 100.0).coerceIn(0.0, 1.0)
@@ -181,33 +116,6 @@ internal class KotlinSecurityMetric : KotlinDoubleMetric("security", 0.7) {
   }
 
   override fun normalize(value: Double?): Double = exp(-((value ?: 0.0) / 0.03))
-}
-
-internal class KotlinCodeSmellDensity : KotlinDoubleMetric("Code Smell Density", 0.5) {
-  override fun extract(codebase: Path): Double {
-    val data = analysis(codebase)
-    val smells =
-      data.files.sumOf { file ->
-        val functions = file.nodes("FunctionDeclaration")
-        functions.count { lineCount(it.text) > 50 } +
-          functions.count { kotlinFunctionComplexity(file, it) > 10 } +
-          functions.count { parameterCount(it.text) > 5 } +
-          file.nodes("ClassDeclaration").count { lineCount(it.text) > 500 }
-      }
-    return if (data.sourceLines == 0) 0.0 else smells * 1000.0 / data.sourceLines
-  }
-
-  override fun normalize(value: Double?): Double {
-    val v = value ?: return 1.0
-    return when {
-      v <= 0.0 -> 1.0
-      v >= 50.0 -> 0.0
-      v <= 5.0 -> 1.0 - v / 5.0 * 0.2
-      v <= 10.0 -> 0.8 - (v - 5.0) / 5.0 * 0.2
-      v <= 20.0 -> 0.6 - (v - 10.0) / 10.0 * 0.3
-      else -> max(0.0, 0.3 - (v - 20.0) / 30.0 * 0.3)
-    }
-  }
 }
 
 internal class KotlinRFCMetric : KotlinDoubleMetric("rfc", 0.65) {
@@ -374,20 +282,6 @@ private fun mi(volume: Double, complexity: Int, sloc: Int, commentsPct: Double):
   return (raw * 100.0 / 171.0).coerceIn(0.0, 100.0)
 }
 
-private fun hasKdoc(source: String, offset: Int): Boolean =
-  KDOC_BEFORE_DECLARATION.containsMatchIn(source.substring(0, offset))
-
-private fun hasNonPublicModifier(text: String): Boolean =
-  NON_PUBLIC_MODIFIER.containsMatchIn(text.substringBefore('{').substringBefore('='))
-
-private fun parameterCount(text: String): Int {
-  val params = text.substringAfter('(', "").substringBefore(')', "")
-  if (params.isBlank()) return 0
-  return params.count { it == ',' } + 1
-}
-
-private fun lineCount(text: String): Int = text.lineSequence().count()
-
 /**
  * LCOM4 with the same rules as the Java metric: methods are related if they use a common property
  * or one calls the other; test cases and trivial methods are left out; 0.0 if fewer than two
@@ -433,6 +327,13 @@ private fun lcom(file: KotlinFileAnalysis, cls: KotlinNodeFact): Double {
   return groups.size.toDouble()
 }
 
+/** Whether a file is in a test source set: `test...` as in Java, or multiplatform `...Test`. */
+private fun isInTestDirectory(codebase: Path, file: Path): Boolean {
+  val root = codebase.toAbsolutePath().normalize()
+  val parent = (if (file.startsWith(root)) root.relativize(file) else file).parent
+  return parent?.any { "$it".startsWith("test") || "$it".endsWith("Test") } ?: false
+}
+
 private fun isTestCase(function: KotlinNodeFact): Boolean =
   TEST_CASE.containsMatchIn(function.text.substringBefore('{'))
 
@@ -452,8 +353,6 @@ private val TRIVIAL_BODY =
       """|\{\s*(?:(?:return\s*)?[-!]?(?:"[^"$]*"|[\w.]+)|(?:this\.)?\w+\s*=\s*(?:"[^"$]*"|[\w.]+)|throw [^\n]*)?\s*}"""
   )
 private val PRIVATE_MODIFIER = Regex("""\bprivate\b""")
-private val NON_PUBLIC_MODIFIER = Regex("""\b(?:private|protected|internal)\b""")
-private val KDOC_BEFORE_DECLARATION = Regex("""(?s)/\*\*(?:(?!\*/).)*\*/\s*$""")
 private val SECURITY_PATTERNS =
   listOf(
     Regex("""Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec\s*\("""),
