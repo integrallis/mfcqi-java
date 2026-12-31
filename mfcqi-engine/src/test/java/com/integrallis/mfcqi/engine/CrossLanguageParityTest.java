@@ -10,6 +10,7 @@ import com.integrallis.mfcqi.metrics.architecture.ArchitectureReport;
 import com.integrallis.mfcqi.metrics.architecture.GraphSummary;
 import java.net.URL;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -48,6 +49,34 @@ class CrossLanguageParityTest {
     assertMetricsAgree(expected, actual);
     assertThat(actual.get("mfcqi_score"))
         .isCloseTo(expected.get("mfcqi_score").asDouble(), within(TOTAL_TOLERANCE));
+  }
+
+  /**
+   * Kotlin translations; only the metrics that count the same constructs in all three languages.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "clean",
+        "godclass",
+        "hier",
+        "incohesive",
+        "insecure",
+        "nested",
+        "procedural",
+        "split",
+        "stdlib"
+      })
+  void kotlinVolumeAndMaintainabilityAgree(String name) throws Exception {
+    JsonNode expected = expected(name);
+    Path source =
+        Path.of(CrossLanguageParityTest.class.getResource("/parity-kotlin/" + name).toURI());
+    Map<String, Double> actual = MFCQIDefaults.kotlinCalculator().detailedMetrics(source);
+    for (String metric : List.of("Halstead Volume", "Maintainability Index")) {
+      assertThat(actual.get(metric))
+          .as(metric)
+          .isCloseTo(expected.get(pythonKey(metric)).asDouble(), within(0.05));
+    }
   }
 
   /**
