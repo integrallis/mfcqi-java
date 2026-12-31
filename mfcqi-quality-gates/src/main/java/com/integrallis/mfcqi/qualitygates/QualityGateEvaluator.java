@@ -65,7 +65,7 @@ public final class QualityGateEvaluator {
       if ("mfcqi_score".equals(e.getKey())) {
         continue;
       }
-      Double actual = metricScores.get(e.getKey());
+      Double actual = scoreFor(e.getKey(), metricScores);
       if (actual != null && actual < e.getValue()) {
         overallResult = false;
       }
@@ -74,7 +74,7 @@ public final class QualityGateEvaluator {
     // Individual metric gates.
     List<QualityGateResult.MetricResult> metricResults = new ArrayList<>();
     for (Map.Entry<String, Double> e : config.metricGates().entrySet()) {
-      Double actual = metricScores.get(e.getKey());
+      Double actual = scoreFor(e.getKey(), metricScores);
       if (actual == null) {
         continue;
       }
@@ -105,6 +105,36 @@ public final class QualityGateEvaluator {
       }
     }
     return java.util.Optional.empty();
+  }
+
+  /**
+   * Looks up a score by gate key. Accepts the metric's display name or its snake_case key, so one
+   * {@code .mfcqi.yaml} works with both the Java and Python editions.
+   */
+  private static Double scoreFor(String gateKey, Map<String, Double> metricScores) {
+    Double exact = metricScores.get(gateKey);
+    if (exact != null) {
+      return exact;
+    }
+    String wanted = canonicalKey(gateKey);
+    for (Map.Entry<String, Double> e : metricScores.entrySet()) {
+      if (canonicalKey(e.getKey()).equals(wanted)) {
+        return e.getValue();
+      }
+    }
+    return null;
+  }
+
+  private static String canonicalKey(String name) {
+    String key = name.trim().toLowerCase(java.util.Locale.ROOT).replace(' ', '_');
+    switch (key) {
+      case "coupling_between_objects":
+        return "cbo";
+      case "lack_of_cohesion_of_methods":
+        return "lcom";
+      default:
+        return key;
+    }
   }
 
   private static double asDouble(Object value, double fallback) {

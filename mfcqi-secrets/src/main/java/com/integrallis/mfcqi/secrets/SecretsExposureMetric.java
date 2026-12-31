@@ -62,11 +62,17 @@ public final class SecretsExposureMetric extends Metric<Double> {
     List<SecretFinding> findings = scanner.scanDirectory(codebase);
     int real = 0;
     for (SecretFinding f : findings) {
-      if (!shouldSkip(f.file().toString())) {
+      if (!shouldSkip(pathBelowRoot(codebase, f.file()))) {
         real++;
       }
     }
     return (double) real;
+  }
+
+  /** Root-relative path with a leading slash, so parent directories never trigger a skip. */
+  private static String pathBelowRoot(Path codebase, Path file) {
+    Path relative = file.startsWith(codebase) ? codebase.relativize(file) : file;
+    return "/" + relative.toString().replace('\\', '/');
   }
 
   /** Port of Python: any of the SKIP_SUBSTRINGS appearing in the path causes a skip. */

@@ -1,103 +1,160 @@
 package com.integrallis.mfcqi.metrics.internal;
 
-import com.github.javaparser.JavaToken;
-import com.github.javaparser.TokenRange;
+import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.CallableDeclaration;
+import com.github.javaparser.ast.expr.AssignExpr;
+import com.github.javaparser.ast.expr.BinaryExpr;
+import com.github.javaparser.ast.expr.EnclosedExpr;
+import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.FieldAccessExpr;
+import com.github.javaparser.ast.expr.LiteralExpr;
+import com.github.javaparser.ast.expr.NameExpr;
+import com.github.javaparser.ast.expr.UnaryExpr;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
- * Computes Halstead Volume {@code V = (N1 + N2) * log2(n1 + n2)} for a parsed Java file.
+ * Computes Halstead Volume {@code V = (N1 + N2) * log2(n1 + n2)} for a parsed Java file using the
+ * same counting rules as radon's {@code HalsteadVisitor}, which backs the Python reference.
  *
- * <p>Mirrors the role {@code radon.metrics.h_visit} plays for the Python reference's {@code
- * HalsteadComplexity.extract}. Radon's {@code HalsteadVisitor} only counts genuine operator nodes
- * (arithmetic, unary, boolean, comparison, augmented-assignment) as operators and {@code NAME} +
- * literals as operands — it does NOT count keywords ({@code if}/{@code for}/{@code return}/…) or
- * punctuation separators ({@code (} {@code )} {@code &#123;} {@code &#125;} {@code ,} {@code ;}
- * {@code .}). The equivalent classification for Java tokens is therefore:
+ * <p>Radon counts only operator expressions and their direct operands:
  *
  * <ul>
- *   <li>Operands: {@code IDENTIFIER} + {@code LITERAL}
- *   <li>Operators: {@code OPERATOR} only
+ *   <li>arithmetic, bitwise, and comparison: one operator, two operands
+ *   <li>a same-operator boolean chain ({@code a && b && c}): one operator, one operand per term
+ *   <li>unary: one operator, one operand
+ *   <li>compound assignment: one operator, two operands; {@code i++} counts as {@code i += 1}, the
+ *       only way to write it in Python
  * </ul>
  *
- * <p>Counting {@code KEYWORD} and {@code SEPARATOR} as operators (as an earlier port did) inflated
- * per-file volume ~15-20x versus radon, collapsing the {@code 1 - tanh(V/2500)} normalization curve
- * toward 0 for every real codebase. Whitespace, EOL, comments, keywords, separators, and EOF tokens
- * are not counted. Returns 0.0 for an empty file or when the vocabulary {@code n1 + n2} ≤ 1.
+ * <p>Operands are distinguished per enclosing method, and a compound operand is always distinct.
+ * Counting the same constructs as radon puts volumes on the same scale, so the Python-calibrated
+ * curves apply unchanged and no language correction factor is needed.
  */
 public final class HalsteadCounter {
 
-  /**
-   * Empirical factor by which this token-based counter's volume exceeds radon's on equivalent code
-   * (radon counts only operands inside arithmetic/boolean/comparison expressions; this counts all
-   * identifiers/literals). Measured ~5x on the two functionally-equivalent sibling codebases (Java
-   * mean per-file ≈1608 vs Python radon ≈322). Consumers that compare against radon-calibrated
-   * formulas (e.g. the Maintainability Index's {@code ln(HV)} term) divide by this to get a
-   * radon-scale volume; the standalone {@code HalsteadVolume} metric bakes the same factor into its
-   * tanh divisor instead. See HalsteadVolume's javadoc for the calibration method.
-   */
-  public static final double RADON_VOLUME_SCALE = 5.0;
+  private final Set<String> uniqueOperators = new HashSet<>();
+  private final Set<List<Object>> uniqueOperands = new HashSet<>();
+  private long operators;
+  private long operands;
 
   private HalsteadCounter() {}
 
-  /** Volume rescaled to radon's magnitude, for use in radon-calibrated formulas like the MI. */
-  public static double radonScaledVolume(ParsedFile file) {
-    return volume(file) / RADON_VOLUME_SCALE;
-  }
-
-  /** Compute volume for a parsed file. */
+  /** Compute volume for a parsed file; {@code 0.0} if it contains no operator expressions. */
   public static double volume(ParsedFile file) {
-    return file.compilationUnit().getTokenRange().map(HalsteadCounter::volume).orElse(0.0);
-  }
-
-  static double volume(TokenRange tokens) {
-    Set<String> uniqueOperators = new HashSet<>();
-    Set<String> uniqueOperands = new HashSet<>();
-    long totalOperators = 0;
-    long totalOperands = 0;
-
-    for (JavaToken token : tokens) {
-      JavaToken.Category category = token.getCategory();
-      if (category == null) {
-        continue;
-      }
-      String text = token.getText();
-      if (text == null || text.isEmpty()) {
-        continue;
-      }
-      switch (category) {
-        case OPERATOR:
-          // radon counts arithmetic/unary/boolean/comparison/augmented-assignment operators but
-          // NOT plain assignment "=" (it has no visit_Assign). Plain "=" appears on every Java
-          // declaration-with-initializer and assignment, so counting it inflates volume well above
-          // the Python-calibrated curve. Compound assignments (+=, -=, …) are kept.
-          if (text.equals("=")) {
-            break;
-          }
-          uniqueOperators.add(text);
-          totalOperators++;
-          break;
-        case IDENTIFIER:
-        case LITERAL:
-          uniqueOperands.add(text);
-          totalOperands++;
-          break;
-        case KEYWORD:
-        case SEPARATOR:
-        case WHITESPACE_NO_EOL:
-        case EOL:
-        case COMMENT:
-        default:
-          // Not Halstead operators/operands — radon counts neither keywords nor separators.
-          break;
-      }
-    }
-
-    int vocabulary = uniqueOperators.size() + uniqueOperands.size();
-    long length = totalOperators + totalOperands;
-    if (vocabulary <= 1 || length <= 0) {
+    HalsteadCounter counter = new HalsteadCounter();
+    file.compilationUnit().walk(counter::count);
+    int vocabulary = counter.uniqueOperators.size() + counter.uniqueOperands.size();
+    if (vocabulary <= 1) {
       return 0.0;
     }
-    return length * (Math.log(vocabulary) / Math.log(2.0));
+    return (counter.operators + counter.operands) * (Math.log(vocabulary) / Math.log(2.0));
+  }
+
+  private void count(Node node) {
+    if (node instanceof BinaryExpr) {
+      countBinary((BinaryExpr) node);
+    } else if (node instanceof UnaryExpr) {
+      countUnary((UnaryExpr) node);
+    } else if (node instanceof AssignExpr) {
+      AssignExpr assign = (AssignExpr) node;
+      // Plain "=" is not an operator to radon.
+      assign
+          .getOperator()
+          .toBinaryOperator()
+          .ifPresent(
+              op ->
+                  record(
+                      node, op.asString(), Arrays.asList(assign.getTarget(), assign.getValue())));
+    }
+  }
+
+  private void countBinary(BinaryExpr expr) {
+    if (!isLogical(expr)) {
+      record(expr, expr.getOperator().asString(), Arrays.asList(expr.getLeft(), expr.getRight()));
+      return;
+    }
+    Node parent = expr.getParentNode().orElse(null);
+    if (parent instanceof BinaryExpr
+        && ((BinaryExpr) parent).getOperator() == expr.getOperator()
+        && ((BinaryExpr) parent).getLeft() == expr) {
+      return; // Continuation of a chain already recorded at its topmost node.
+    }
+    List<Object> terms = new ArrayList<>();
+    Expression current = expr;
+    while (current instanceof BinaryExpr
+        && ((BinaryExpr) current).getOperator() == expr.getOperator()) {
+      terms.add(((BinaryExpr) current).getRight());
+      current = ((BinaryExpr) current).getLeft();
+    }
+    terms.add(current);
+    record(expr, expr.getOperator().asString(), terms);
+  }
+
+  private void countUnary(UnaryExpr expr) {
+    switch (expr.getOperator()) {
+      case PREFIX_INCREMENT:
+      case POSTFIX_INCREMENT:
+        record(expr, "+", Arrays.asList(expr.getExpression(), "1"));
+        break;
+      case PREFIX_DECREMENT:
+      case POSTFIX_DECREMENT:
+        record(expr, "-", Arrays.asList(expr.getExpression(), "1"));
+        break;
+      default:
+        record(
+            expr,
+            "unary" + expr.getOperator().asString(),
+            Collections.singletonList(expr.getExpression()));
+        break;
+    }
+  }
+
+  private static boolean isLogical(BinaryExpr expr) {
+    return expr.getOperator() == BinaryExpr.Operator.AND
+        || expr.getOperator() == BinaryExpr.Operator.OR;
+  }
+
+  private void record(Node at, String operator, List<?> operandNodes) {
+    uniqueOperators.add(operator);
+    operators++;
+    String context = enclosingCallable(at);
+    for (Object operand : operandNodes) {
+      operands++;
+      uniqueOperands.add(Arrays.asList(context, operandKey(operand)));
+    }
+  }
+
+  private static String enclosingCallable(Node node) {
+    Node current = node.getParentNode().orElse(null);
+    while (current != null) {
+      if (current instanceof CallableDeclaration) {
+        return ((CallableDeclaration<?>) current).getNameAsString();
+      }
+      current = current.getParentNode().orElse(null);
+    }
+    return "";
+  }
+
+  /** Name or literal text; anything compound is keyed by position so it is always distinct. */
+  private static Object operandKey(Object operand) {
+    Object current = operand;
+    while (current instanceof EnclosedExpr) {
+      current = ((EnclosedExpr) current).getInner();
+    }
+    if (current instanceof NameExpr) {
+      return ((NameExpr) current).getNameAsString();
+    }
+    if (current instanceof FieldAccessExpr) {
+      return ((FieldAccessExpr) current).getNameAsString();
+    }
+    if (current instanceof LiteralExpr || current instanceof String) {
+      return current.toString();
+    }
+    return ((Node) current).getRange().<Object>map(range -> range).orElse(current);
   }
 }

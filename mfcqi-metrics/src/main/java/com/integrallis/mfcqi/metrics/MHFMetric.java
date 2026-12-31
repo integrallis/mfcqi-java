@@ -2,30 +2,33 @@ package com.integrallis.mfcqi.metrics;
 
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
+import com.github.javaparser.ast.body.TypeDeclaration;
 import com.integrallis.mfcqi.core.Metric;
+import com.integrallis.mfcqi.metrics.internal.ClassMembers;
+import com.integrallis.mfcqi.metrics.internal.OoTypes;
 import com.integrallis.mfcqi.metrics.internal.ParsedFile;
 import com.integrallis.mfcqi.metrics.internal.ParsedSources;
 import java.nio.file.Path;
-import java.util.List;
 
 /**
- * Method Hiding Factor (MHF) — ratio of "private" methods to total methods, max across classes.
+ * Method Hiding Factor (MHF): the share of private methods over all classes together, as defined by
+ * the MOOD metrics suite (Brito e Abreu &amp; Carapuca, 1994). Port of {@code
+ * mfcqi/metrics/mhf.py:MHFMetric}.
  *
- * <p>Direct port of {@code mfcqi/metrics/mhf.py:MHFMetric}. Python counts a method as "private"
- * when its name begins with one underscore (and not two — those are name-mangled or magic). Java
- * has explicit access modifiers, so this port maps Python's intent ({@code _foo} = "internal") to
- * Java's strictest analog: the {@code private} modifier. {@code protected} methods are NOT counted
- * as private (Python lacks the protected concept; counting them would over-credit encapsulation).
- *
- * <p>Magic methods in Python ({@code __init__}, {@code __str__}, …) are excluded from the "private"
- * count by the Python source. The Java equivalents — constructors, common Object overrides like
- * {@code toString}/{@code equals}/{@code hashCode} — are method declarations and are included in
- * the {@code total} count, mirroring the Python behavior of including {@code __init__} in {@code
- * total_methods}.
- *
- * <p>Returns the maximum MHF across all classes (mirrors {@code get_max_mhf}).
+ * <p>Python's {@code _name} convention maps to the {@code private} modifier. {@code protected} is
+ * not counted as hidden. Declared constructors count towards the total, like Python's {@code
+ * __init__}. Interfaces and test cases are left out because their methods cannot be hidden.
  */
 public final class MHFMetric extends Metric<Double> {
+
+  /** Lower end of the 8-25% range suggested for MHF; hiding more earns nothing extra. */
+  public static final double TARGET_MHF = 0.08;
+
+  /**
+   * Score when nothing is hidden. Small, well-designed classes often have only public methods, so
+   * this is weak evidence of a problem, not a failure.
+   */
+  public static final double ALL_PUBLIC_SCORE = 0.7;
 
   @Override
   protected boolean validateCodebase(Path codebase) {
@@ -36,42 +39,30 @@ public final class MHFMetric extends Metric<Double> {
 
   @Override
   public Double extract(Path codebase) {
-    List<ParsedFile> files = ParsedSources.parseAll(codebase);
-    double max = 0.0;
-    for (ParsedFile file : files) {
-      for (ClassOrInterfaceDeclaration cls :
-          file.compilationUnit().findAll(ClassOrInterfaceDeclaration.class)) {
-        double mhf = mhfForClass(cls);
-        if (mhf > max) {
-          max = mhf;
+    int total = 0;
+    int hidden = 0;
+    for (ParsedFile file : ParsedSources.parseAll(codebase)) {
+      for (TypeDeclaration<?> cls : OoTypes.in(file)) {
+        if (cls instanceof ClassOrInterfaceDeclaration
+            && ((ClassOrInterfaceDeclaration) cls).isInterface()) {
+          continue;
+        }
+        total += cls.getConstructors().size();
+        for (MethodDeclaration method : ClassMembers.methodsOf(cls)) {
+          total++;
+          if (method.isPrivate()) {
+            hidden++;
+          }
         }
       }
     }
-    return max;
-  }
-
-  private static double mhfForClass(ClassOrInterfaceDeclaration cls) {
-    int total = 0;
-    int privateCount = 0;
-    for (MethodDeclaration md : cls.getMethods()) {
-      total++;
-      if (md.isPrivate()) {
-        privateCount++;
-      }
-    }
-    if (total == 0) {
-      return 0.0;
-    }
-    return ((double) privateCount) / total;
+    return total == 0 ? 0.0 : (double) hidden / total;
   }
 
   @Override
   public double normalize(Double value) {
-    // Python normalize() returns the value unchanged — MHF is already in [0, 1].
-    if (value == null) {
-      return 0.0;
-    }
-    return Math.max(0.0, Math.min(1.0, value));
+    double mhf = value == null ? 0.0 : Math.max(0.0, value);
+    return ALL_PUBLIC_SCORE + (1.0 - ALL_PUBLIC_SCORE) * Math.min(1.0, mhf / TARGET_MHF);
   }
 
   @Override

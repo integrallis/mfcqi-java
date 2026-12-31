@@ -14,9 +14,12 @@ import com.integrallis.mfcqi.cli.Spinner;
 import com.integrallis.mfcqi.cli.ToolOutputCollector;
 import com.integrallis.mfcqi.core.JavaSourceFiles;
 import com.integrallis.mfcqi.core.MFCQICalculator;
+import com.integrallis.mfcqi.core.MetricStatus;
 import com.integrallis.mfcqi.core.Version;
 import com.integrallis.mfcqi.engine.MFCQIDefaults;
 import com.integrallis.mfcqi.kotlin.KotlinMetrics;
+import com.integrallis.mfcqi.metrics.architecture.ArchitectureAnalyzer;
+import com.integrallis.mfcqi.metrics.architecture.ArchitectureReport;
 import com.integrallis.mfcqi.qualitygates.QualityGateConfig;
 import com.integrallis.mfcqi.qualitygates.QualityGateEvaluator;
 import com.integrallis.mfcqi.qualitygates.QualityGateResult;
@@ -138,6 +141,12 @@ public final class AnalyzeCommand implements Callable<Integer> {
           "Source language: ${COMPLETION-CANDIDATES} (default: auto-detect by file extensions).")
   Language language = Language.AUTO;
 
+  /** Per-metric outcomes of the last run, reported in JSON output. */
+  private Map<String, MetricStatus> metricStatuses = Map.of();
+
+  /** Dependency structure of the Java sources, or {@code null} if there is none to report. */
+  private ArchitectureReport architecture;
+
   /** Supported analysis languages. */
   enum Language {
     AUTO,
@@ -191,6 +200,8 @@ public final class AnalyzeCommand implements Callable<Integer> {
         break;
     }
     Map<String, Double> detailed = calculator.detailedMetrics(path);
+    metricStatuses = calculator.lastMetricStatuses();
+    architecture = kotlinMode ? null : ArchitectureAnalyzer.analyze(path).orElse(null);
     double score = detailed.getOrDefault("mfcqi_score", 0.0);
 
     AnalysisResult llmResult = null;
@@ -363,7 +374,7 @@ public final class AnalyzeCommand implements Callable<Integer> {
       AnalysisResult llm) {
     switch (fmt) {
       case "json":
-        return renderJson(codebasePath, score, metrics, llm);
+        return renderJson(codebasePath, score, metrics, metricStatuses, architecture, llm);
       case "html":
         return renderHtml(codebasePath, score, metrics, llm);
       case "markdown":
@@ -372,7 +383,8 @@ public final class AnalyzeCommand implements Callable<Integer> {
         return renderSarif(codebasePath, score, metrics, llm);
       case "terminal":
       default:
-        return renderTerminal(codebasePath, score, metrics, llm);
+        return renderTerminal(codebasePath, score, metrics, llm)
+            + ReportDetails.renderArchitecture(architecture);
     }
   }
 
@@ -522,12 +534,23 @@ public final class AnalyzeCommand implements Callable<Integer> {
 
   static String renderJson(
       Path codebasePath, double score, Map<String, Double> metrics, AnalysisResult llm) {
+    return renderJson(codebasePath, score, metrics, Map.of(), null, llm);
+  }
+
+  static String renderJson(
+      Path codebasePath,
+      double score,
+      Map<String, Double> metrics,
+      Map<String, MetricStatus> statuses,
+      ArchitectureReport architecture,
+      AnalysisResult llm) {
     Map<String, Object> root = new LinkedHashMap<>();
     root.put("codebase", codebasePath.toString());
     root.put("mfcqi_score", score);
     Map<String, Double> ms = new LinkedHashMap<>(metrics);
     ms.remove("mfcqi_score");
     root.put("metric_scores", ms);
+    ReportDetails.addTo(root, statuses, architecture);
     if (llm != null) {
       root.put("recommendations", llm.recommendations());
       root.put("model", llm.modelUsed());

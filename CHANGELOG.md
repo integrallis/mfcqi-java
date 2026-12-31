@@ -8,13 +8,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Architecture analysis: dependency cycles and propagation cost for modules and packages, in terminal
+  and JSON output. Informational only; it does not affect the score.
+- JSON output includes `metric_statuses` (status, raw value, error), as in the Python edition, so a
+  failed metric is distinguishable from a genuine zero. API: `MFCQICalculator.lastMetricStatuses()`.
+- Cross-language parity tests: Java translations of small Python programs are scored against the
+  Python edition's results.
 - **Real bytecode SAST for security** (`mfcqi-security-bytecode`): SpotBugs + FindSecBugs analyze
   compiled bytecode for both Java and Kotlin, replacing the syntactic security heuristics. The
   Gradle and Maven plugins enable it automatically when the project is compiled
   (`mfcqi { bytecodeSecurity = true }` / `-Dmfcqi.bytecodeSecurity`); it falls back to source-based
   scanning when no classes are present. SpotBugs is kept off the native-CLI / GraalVM path.
 
+### Fixed
+- Files using records, text blocks, switch expressions, pattern matching, or sealed types are now
+  analyzed. They previously failed to parse and were silently left out of the score.
+- Quality gates written with snake_case keys (`cyclomatic_complexity`), including three of the four
+  defaults, are now enforced. They previously matched no metric and were ignored.
+- Scores no longer depend on parent directory names: a project under `build/` scored 0.0, one under
+  `test*/` got a perfect cognitive score, and `test_*/` disabled secret detection.
+
 ### Changed
+- The score now uses the metric weights, as `README.md` describes. They were defined but ignored, so
+  every metric counted equally.
+- LCOM counts methods that share nothing with the rest of their class; such classes used to get a
+  perfect score. Direct calls relate methods, and accessors, constants, static methods, and test
+  cases are left out. Small classes no longer dilute incohesive ones.
+- MHF is measured over all classes together instead of taking the best class (Kotlin already did).
+  Hiding nothing scores 0.7 instead of 0.0, and 8% private methods is enough for 1.0.
+- RFC is the average over all classes, weighted by each class's size, instead of the largest class
+  alone. One large class no longer sets the score, and tiny classes cannot hide a god class.
+- Scores change to agree with the Python edition on equivalent code: Halstead counts the same
+  constructs as radon (replacing the x5 correction), Maintainability Index uses logical lines and
+  excludes Javadoc, duplication ignores punctuation-only lines, LCOM follows helper calls, CBO
+  counts `new`, MHF counts constructors, and OO metrics cover records and enums.
 - `SecurityMetric` now accepts a `SecurityScanner` (source or bytecode), reusing its CVSS-density
   scoring across strategies.
 

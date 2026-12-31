@@ -1,10 +1,10 @@
 package com.integrallis.mfcqi.cli;
 
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.integrallis.mfcqi.analysis.ToolOutputs;
 import com.integrallis.mfcqi.core.JavaSourceFiles;
+import com.integrallis.mfcqi.core.JavaSourceParser;
 import com.integrallis.mfcqi.metrics.CyclomaticComplexity;
 import com.integrallis.mfcqi.metrics.HalsteadVolume;
 import com.integrallis.mfcqi.security.JavaSecurityScanner;
@@ -87,7 +87,7 @@ public final class ToolOutputCollector {
     for (Path file : files) {
       try {
         String source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-        CompilationUnit cu = StaticJavaParser.parse(source);
+        CompilationUnit cu = JavaSourceParser.parse(source);
         for (MethodDeclaration md : cu.findAll(MethodDeclaration.class)) {
           int cc = cyclomaticOf(md);
           if (cc >= COMPLEXITY_THRESHOLD) {

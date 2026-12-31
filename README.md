@@ -216,10 +216,23 @@ mvn mfcqi:gate
 MFCQI uses a Drake Equation-inspired geometric mean to ensure all quality factors matter:
 
   ```txt
-  MFCQI = (M₁ × M₂ × ... × Mₙ)^(1/n)
+  MFCQI = (M₁^w₁ × M₂^w₂ × ... × Mₙ^wₙ)^(1 / (w₁ + w₂ + ... + wₙ))
   ```
 
-Where n is the number of metrics applied (typically 15 for normal Java codebases).
+Where n is the number of metrics applied (always 15).
+
+Each metric's weight `w` reflects how strong the published evidence for it is:
+
+| Weight | Metrics |
+| ------ | ------- |
+| 0.85   | Cyclomatic Complexity, Secrets Exposure |
+| 0.75   | Cognitive Complexity, Dependency Security |
+| 0.70   | Security (SAST) |
+| 0.65   | Halstead Volume, RFC, CBO |
+| 0.60   | Code Duplication, DIT |
+| 0.55   | MHF |
+| 0.50   | Maintainability Index, Code Smell Density, LCOM |
+| 0.40   | Documentation Coverage |
 
 ### Metrics
 
@@ -239,15 +252,26 @@ Java is an object-oriented language by construction, so every metric below appli
 
 - **RFC (Response for Class)**: Methods that can execute in response to a message
 - **DIT (Depth of Inheritance Tree)**: Maximum inheritance path from a class to its root
-- **MHF (Method Hiding Factor)**: Ratio of private/protected methods to total methods
+- **MHF (Method Hiding Factor)**: Share of private methods over all classes; 8% or more scores 1.0, none scores 0.7
 - **CBO (Coupling Between Objects)**: Number of classes a class is coupled to
-- **LCOM (Lack of Cohesion of Methods)**: Connected components in the method-attribute graph
+- **LCOM (Lack of Cohesion of Methods)**: Number of unrelated method groups in a class (LCOM4)
 
 #### Security
 
 - **Security (SAST)**: Vulnerability density via SpotBugs + FindSecBugs with CVSS scoring and CWE mapping
 - **Dependency Security (SCA)**: Maven/Gradle dependencies scanned for known CVEs via the OSV.dev API
 - **Secrets Exposure**: Hardcoded credentials detected via a curated regex catalog and Shannon-entropy scoring
+
+#### Architecture (Informational)
+
+Reported next to the score, but not part of it until thresholds are calibrated against reference
+projects:
+
+- **Dependency cycles**: groups of modules (and packages) that all depend on each other
+- **Propagation cost**: the average share of the system reachable from a module by following
+  dependencies, i.e. how much of it a change can touch
+
+A module is a Java source file. Kotlin sources are not covered yet.
 
 ## LLM Integration
 

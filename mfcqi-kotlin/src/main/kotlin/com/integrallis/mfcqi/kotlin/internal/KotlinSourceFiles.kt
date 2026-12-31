@@ -41,7 +41,7 @@ internal object KotlinSourceFiles {
       return stream
         .filter { Files.isRegularFile(it) }
         .filter { isKotlin(it) }
-        .filter { !isExcluded(it) }
+        .filter { !isExcluded(codebase.relativize(it)) }
         .sorted()
         .collect(Collectors.toList())
     }

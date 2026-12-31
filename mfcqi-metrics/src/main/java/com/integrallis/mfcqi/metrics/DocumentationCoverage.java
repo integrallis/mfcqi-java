@@ -5,6 +5,7 @@ import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.ConstructorDeclaration;
 import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
+import com.github.javaparser.ast.body.RecordDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.nodeTypes.NodeWithJavadoc;
 import com.integrallis.mfcqi.core.Metric;
@@ -120,6 +121,9 @@ public final class DocumentationCoverage extends Metric<Double> {
     }
     if (type instanceof EnumDeclaration) {
       return ((EnumDeclaration) type).isPublic();
+    }
+    if (type instanceof RecordDeclaration) {
+      return ((RecordDeclaration) type).isPublic();
     }
     if (type instanceof AnnotationDeclaration) {
       return ((AnnotationDeclaration) type).isPublic();

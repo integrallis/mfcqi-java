@@ -69,7 +69,7 @@ public final class CognitiveComplexity extends Metric<CognitiveResult> {
       // Port of Python's "skip files whose parent dir contains a part starting with test":
       //   dir_parts = py_file.parent.parts
       //   if any(part.startswith("test") for part in dir_parts): continue
-      if (anyParentStartsWithTest(file.path())) {
+      if (anyParentStartsWithTest(relativeTo(codebase, file.path()))) {
         continue;
       }
 
@@ -161,6 +161,10 @@ public final class CognitiveComplexity extends Metric<CognitiveResult> {
   private static CognitiveResult.FunctionEntry entry(
       ParsedFile file, String name, int complexity, int line) {
     return new CognitiveResult.FunctionEntry(name, complexity, line, file.path().toString());
+  }
+
+  private static Path relativeTo(Path codebase, Path file) {
+    return file.startsWith(codebase) ? codebase.relativize(file) : file;
   }
 
   private static boolean anyParentStartsWithTest(Path file) {
