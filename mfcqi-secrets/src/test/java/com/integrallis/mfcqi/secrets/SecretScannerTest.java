@@ -76,4 +76,14 @@ class SecretScannerTest {
     Files.writeString(tmp.resolve("a/y.java"), "// no secret here");
     assertThat(scanner.scanDirectory(tmp)).hasSizeGreaterThanOrEqualTo(1);
   }
+
+  @Test
+  void basicAuth_flagsLiteralPasswordsButNotPlaceholders(@TempDir Path tmp) throws Exception {
+    Path file = tmp.resolve("ci.yml");
+    Files.writeString(
+        file, "a: https://x:${TOKEN}@github.com\nb: https://bob:hunter2@github.com\n");
+    assertThat(new SecretScanner().scanFile(file))
+        .extracting(SecretFinding::detectorName, SecretFinding::lineNumber)
+        .containsExactly(org.assertj.core.groups.Tuple.tuple("BasicAuthDetector", 2));
+  }
 }

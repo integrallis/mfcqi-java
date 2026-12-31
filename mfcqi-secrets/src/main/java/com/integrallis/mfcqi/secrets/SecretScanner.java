@@ -3,17 +3,20 @@ package com.integrallis.mfcqi.secrets;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 /**
  * Scans a codebase for hard-coded secrets. Java port of the {@code detect-secrets} algorithm:
@@ -40,6 +43,37 @@ public final class SecretScanner {
 
   private static final Pattern BASE64_TOKEN = Pattern.compile("[A-Za-z0-9+/=]{20,}");
   private static final Pattern HEX_TOKEN = Pattern.compile("\\b[A-Fa-f0-9]{32,}\\b");
+
+  /**
+   * Generated output, installed dependencies, and version-control data: not the project's own code,
+   * and full of hashes. Deliberately narrower than the source-file exclusions, because hidden files
+   * such as {@code .env} and {@code .github/} are where real secrets turn up. Keep in step with
+   * {@code SKIPPED_DIRS} in the Python edition.
+   */
+  private static final Set<String> SKIPPED_DIRS =
+      Set.of(
+          ".eggs",
+          ".git",
+          ".gradle",
+          ".hg",
+          ".hypothesis",
+          ".idea",
+          ".mypy_cache",
+          ".nox",
+          ".pytest_cache",
+          ".ruff_cache",
+          ".svn",
+          ".tox",
+          ".venv",
+          "__pycache__",
+          "build",
+          "dist",
+          "htmlcov",
+          "node_modules",
+          "out",
+          "site-packages",
+          "target",
+          "venv");
 
   private final List<NamedPattern> patterns;
   private final double base64EntropyThreshold;
@@ -100,17 +134,33 @@ public final class SecretScanner {
 
   /**
    * Walk {@code root} for text files and aggregate findings. Mirrors detect-secrets' {@code
-   * scan_directory}.
+   * scan_directory}, skipping {@link #SKIPPED_DIRS} below the root.
    */
   public List<SecretFinding> scanDirectory(Path root) {
     if (root == null || !Files.isDirectory(root)) {
       return Collections.emptyList();
     }
     List<SecretFinding> all = new ArrayList<>();
-    try (Stream<Path> walk = Files.walk(root)) {
-      walk.filter(Files::isRegularFile)
-          .filter(SecretScanner::isLikelyTextFile)
-          .forEach(p -> all.addAll(scanFile(p)));
+    try {
+      Files.walkFileTree(
+          root,
+          new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+              Path name = dir.getFileName();
+              boolean skipped =
+                  !dir.equals(root) && name != null && SKIPPED_DIRS.contains(name.toString());
+              return skipped ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+              if (Files.isRegularFile(file) && isLikelyTextFile(file)) {
+                all.addAll(scanFile(file));
+              }
+              return FileVisitResult.CONTINUE;
+            }
+          });
     } catch (IOException e) {
       throw new UncheckedIOException("Failed to walk " + root, e);
     }
@@ -127,7 +177,11 @@ public final class SecretScanner {
   }
 
   private static boolean isLikelyTextFile(Path p) {
-    String name = p.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+    Path fileName = p.getFileName();
+    if (fileName == null) {
+      return false;
+    }
+    String name = fileName.toString().toLowerCase(java.util.Locale.ROOT);
     int dot = name.lastIndexOf('.');
     if (dot < 0) {
       return false;
@@ -209,8 +263,10 @@ public final class SecretScanner {
         NamedPattern.of(
             "PrivateKeyDetector",
             "-----BEGIN (RSA|DSA|EC|OPENSSH|PGP|ENCRYPTED) PRIVATE KEY( BLOCK)?-----"),
-        // Basic auth in URL
-        NamedPattern.of("BasicAuthDetector", "://[^/\\s:@]+:[^/\\s:@]+@"),
+        // Basic auth in URL. As in detect-secrets, reserved characters end the match, so
+        // placeholders such as "://user:${TOKEN}@" are not secrets.
+        NamedPattern.of(
+            "BasicAuthDetector", "://[^:/?#\\[\\]@!$&'()*+,;=\\s]+:[^:/?#\\[\\]@!$&'()*+,;=\\s]+@"),
         // Generic high-confidence "key/secret/token =" assignments with quoted value.
         NamedPattern.of(
             "KeywordDetector",
