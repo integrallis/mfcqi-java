@@ -49,7 +49,7 @@ mkdir -p "$INSTALL_DIR"
 tmp="$(mktemp)"
 if ! curl -fsSL "$url" -o "$tmp"; then
   rm -f "$tmp"
-  # Intel macOS native binaries are maintainer-built and may not be attached to every release.
+  # Releases before 0.8.0 may have no Intel macOS binary.
   if [ "$os_name" = "macos" ] && [ "$arch_name" = "x86_64" ]; then
     echo "No Intel-macOS native binary on this release. Use the JVM distribution" >&2
     echo "(mfcqi-${VERSION}.zip, needs a JRE 11+) or build from source — see the README." >&2

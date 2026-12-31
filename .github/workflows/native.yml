@@ -2,8 +2,11 @@ name: Native Binaries
 
 # Builds the GraalVM native-image CLI for each platform and attaches the binaries to a release.
 # GitHub-hosted runners cover the four mainstream targets (no cross-compilation needed):
-#   ubuntu-latest -> linux x86_64   |   macos-13 -> macOS x86_64 (Intel)
+#   ubuntu-latest -> linux x86_64   |   macos-15-intel -> macOS x86_64 (Intel)
 #   macos-15      -> macOS aarch64  |   windows-latest -> windows x86_64
+#
+# After the packages are published, the Homebrew install is verified on Intel macOS and the
+# prerelease is promoted to a final release.
 #
 # Triggered automatically after a release is published, and manually for a given tag (the release
 # workflow also dispatches it). Each job uploads e.g. `mfcqi-linux-x86_64` to the release.
@@ -36,8 +39,9 @@ jobs:
           - { os: ubuntu-latest, label: linux-x86_64, ext: "" }
           - { os: macos-15, label: macos-aarch64, ext: "" }
           - { os: windows-latest, label: windows-x86_64, ext: ".exe" }
-          # macOS Intel (macos-13) is intentionally omitted — GraalVM Intel-mac runners are scarce
-          # and block the pipeline; Intel-mac users can use the JVM zip or build from source.
+          # GitHub's last Intel image. Once it is retired, drop this entry and the promote job, and
+          # use scripts/build-macos-intel.sh on Intel hardware instead.
+          - { os: macos-15-intel, label: macos-x86_64, ext: "" }
     steps:
       - name: Resolve tag
         id: tag
@@ -91,6 +95,10 @@ jobs:
     name: Publish Homebrew + Scoop
     needs: native
     runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.ctx.outputs.ready }}
+      tag: ${{ steps.ctx.outputs.tag }}
+      version: ${{ steps.ctx.outputs.version }}
     steps:
       - name: Resolve context + gate on token
         id: ctx
@@ -119,11 +127,13 @@ jobs:
         run: |
           gh release download "$TAG" --repo "${{ github.repository }}" --dir dist \
             --pattern 'mfcqi-linux-x86_64' \
-            --pattern 'mfcqi-macos-aarch64' --pattern 'mfcqi-windows-x86_64.exe'
+            --pattern 'mfcqi-macos-aarch64' --pattern 'mfcqi-macos-x86_64' \
+            --pattern 'mfcqi-windows-x86_64.exe'
           cd dist
           {
             echo "SHA_LINUX_X64=$(sha256sum mfcqi-linux-x86_64 | cut -d' ' -f1)"
             echo "SHA_MAC_ARM=$(sha256sum mfcqi-macos-aarch64 | cut -d' ' -f1)"
+            echo "SHA_MAC_X64=$(sha256sum mfcqi-macos-x86_64 | cut -d' ' -f1)"
             echo "SHA_WIN_X64=$(sha256sum mfcqi-windows-x86_64.exe | cut -d' ' -f1)"
           } >> "$GITHUB_ENV"
 
@@ -134,7 +144,7 @@ jobs:
           VERSION: ${{ steps.ctx.outputs.version }}
           BASE: https://github.com/${{ github.repository }}/releases/download/${{ steps.ctx.outputs.tag }}
         run: |
-          vars='${VERSION} ${BASE} ${SHA_LINUX_X64} ${SHA_MAC_ARM}'
+          vars='${VERSION} ${BASE} ${SHA_LINUX_X64} ${SHA_MAC_ARM} ${SHA_MAC_X64}'
           git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/integrallis/homebrew-tap.git" tap
           mkdir -p tap/Formula
           envsubst "$vars" < packaging/mfcqi.rb > tap/Formula/mfcqi.rb
@@ -160,3 +170,46 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add bucket/mfcqi.json
           git commit -m "mfcqi ${VERSION}" && git push || echo "no manifest change"
+
+  # The release stays a prerelease unless the published formula installs and works on Intel macOS.
+  promote:
+    name: Verify Homebrew (Intel) + promote release
+    needs: publish-packages
+    if: needs.publish-packages.outputs.ready == 'true'
+    runs-on: macos-15-intel
+    env:
+      TAG: ${{ needs.publish-packages.outputs.tag }}
+      VERSION: ${{ needs.publish-packages.outputs.version }}
+    steps:
+      - name: Checkout (for the smoke test)
+        uses: actions/checkout@v4
+
+      - name: Install from Homebrew
+        shell: bash
+        run: |
+          brew update
+          brew install integrallis/tap/mfcqi
+          brew test integrallis/tap/mfcqi
+          BIN="$(brew --prefix mfcqi)/bin/mfcqi"
+          file "$BIN" | grep -F "x86_64"
+          "$BIN" --version | grep -F "mfcqi-java $VERSION"
+          echo "MFCQI_BIN=$BIN" >> "$GITHUB_ENV"
+
+      - name: Smoke-test on real repositories
+        shell: bash
+        env:
+          MFCQI_PARALLELISM: "4"
+        run: scripts/smoke-real-repos.sh
+
+      - name: Promote the prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Rebuilding an older, already final release must not make it the latest one.
+          if [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = "true" ]; then
+            gh release edit "$TAG" --prerelease=false --latest
+          else
+            echo "$TAG is already final."
+          fi

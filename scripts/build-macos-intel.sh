@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the macOS Intel (x86_64) native binary on an Intel Mac and upload it to a release.
 #
-# GraalVM native-image cannot cross-compile, and GitHub no longer offers reliable Intel-mac
-# runners, so the Intel-mac binary is built by a maintainer on actual Intel hardware and attached
-# to the release. The script also adds the binary to the Homebrew formula after the automated
+# Fallback for the native workflow, which normally does all of this on GitHub's Intel runner. Use
+# it if that runner is unavailable: GraalVM native-image cannot cross-compile, so the binary must be
+# built on Intel hardware. The script also adds the binary to the Homebrew formula after the automated
 # native workflow publishes the Apple Silicon/Linux formula.
 #
 # Prerequisites on the Intel Mac:
