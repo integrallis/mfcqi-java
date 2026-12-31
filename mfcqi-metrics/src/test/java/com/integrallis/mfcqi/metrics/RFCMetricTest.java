@@ -52,7 +52,7 @@ class RFCMetricTest {
   }
 
   @Test
-  void extract_returnsMaxAcrossClasses(@TempDir Path tmp) throws Exception {
+  void extract_weightsClassesBySize(@TempDir Path tmp) throws Exception {
     Path src = Files.createDirectories(tmp.resolve("src/main/java"));
     Files.writeString(
         src.resolve("Tiny.java"), "public class Tiny { public int v() { return 1; } }");
@@ -71,6 +71,33 @@ class RFCMetricTest {
     // Big: local = 8, remote distinct (scoped only) = {println} = 1 -> RFC = 9
     //   (the bare h0()..h7() calls are excluded, matching Python's obj.method() guard)
     // Tiny: local = 1, remote = 0 -> RFC = 1
-    assertThat(metric.extract(tmp)).isCloseTo(9.0, within(1e-9));
+    // Weighted by size: (9*9 + 1*1) / (9 + 1) = 8.2
+    assertThat(metric.extract(tmp)).isCloseTo(8.2, within(1e-9));
+  }
+
+  @Test
+  void extract_oneLargeClassDoesNotDecideTheScore(@TempDir Path tmp) throws Exception {
+    writeClass(tmp, "Big", 130);
+    for (int i = 0; i < 50; i++) {
+      writeClass(tmp, "Mid" + i, 20);
+    }
+    assertThat(metric.normalize(metric.extract(tmp))).isBetween(0.7, 0.96);
+  }
+
+  @Test
+  void extract_tinyClassesDoNotHideAGodClass(@TempDir Path tmp) throws Exception {
+    writeClass(tmp, "God", 150);
+    for (int i = 0; i < 50; i++) {
+      writeClass(tmp, "Tiny" + i, 3);
+    }
+    assertThat(metric.normalize(metric.extract(tmp))).isLessThan(0.6);
+  }
+
+  private static void writeClass(Path dir, String name, int methods) throws Exception {
+    StringBuilder code = new StringBuilder("class " + name + " {\n");
+    for (int i = 0; i < methods; i++) {
+      code.append("  void m").append(i).append("() {}\n");
+    }
+    Files.writeString(dir.resolve(name + ".java"), code.append("}\n"));
   }
 }

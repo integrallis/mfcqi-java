@@ -1,8 +1,8 @@
 package com.integrallis.mfcqi.metrics.internal;
 
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.integrallis.mfcqi.core.JavaSourceFiles;
+import com.integrallis.mfcqi.core.JavaSourceParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -52,7 +52,7 @@ public final class ParsedSources {
     Objects.requireNonNull(file, "file");
     try {
       String source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-      CompilationUnit cu = StaticJavaParser.parse(source);
+      CompilationUnit cu = JavaSourceParser.parse(source);
       return java.util.Optional.of(new ParsedFile(file, source, cu));
     } catch (IOException | RuntimeException e) {
       LOG.debug("Skipping unparseable file {}: {}", file, e.getMessage());

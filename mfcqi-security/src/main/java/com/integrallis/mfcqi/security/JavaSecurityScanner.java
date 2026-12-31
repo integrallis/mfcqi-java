@@ -1,6 +1,5 @@
 package com.integrallis.mfcqi.security;
 
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.expr.BinaryExpr;
 import com.github.javaparser.ast.expr.Expression;
@@ -9,6 +8,7 @@ import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
 import com.integrallis.mfcqi.core.JavaSourceFiles;
+import com.integrallis.mfcqi.core.JavaSourceParser;
 import com.integrallis.mfcqi.security.SecurityFinding.Confidence;
 import com.integrallis.mfcqi.security.SecurityFinding.Severity;
 import java.io.IOException;
@@ -79,7 +79,7 @@ public final class JavaSecurityScanner implements SecurityScanner {
     CompilationUnit cu;
     try {
       source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-      cu = StaticJavaParser.parse(source);
+      cu = JavaSourceParser.parse(source);
     } catch (IOException | RuntimeException e) {
       LOG.debug("Skipping unparseable file {}: {}", file, e.getMessage());
       return new ArrayList<>();

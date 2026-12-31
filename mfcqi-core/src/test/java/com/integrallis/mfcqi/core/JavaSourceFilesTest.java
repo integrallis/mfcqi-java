@@ -151,4 +151,13 @@ class JavaSourceFilesTest {
     Path generated = Files.writeString(build.resolve("Generated.java"), "");
     assertThat(JavaSourceFiles.shouldAnalyzeFile(generated)).isFalse();
   }
+
+  @Test
+  void findAll_ignoresExcludedNamesAboveTheRoot(@TempDir Path root) throws Exception {
+    Path project = Files.createDirectories(root.resolve("build/.work/project"));
+    Path kept = Files.writeString(project.resolve("Keep.java"), "class Keep {}");
+    Files.createDirectories(project.resolve("build"));
+    Files.writeString(project.resolve("build/Gen.java"), "class Gen {}");
+    assertThat(JavaSourceFiles.findAll(project)).containsExactly(kept);
+  }
 }

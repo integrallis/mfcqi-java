@@ -21,8 +21,8 @@ import java.util.List;
  *   return clamp(nn_mi * 100/171, 0, 100)
  * </pre>
  *
- * <p>Per-file inputs come from {@link HalsteadCounter} (HV), {@link FileMetrics} (CC sum, SLOC,
- * comment-line count). Normalization, weight, and name come verbatim from the Python source
+ * <p>Per-file inputs come from {@link HalsteadCounter} (HV), {@link FileMetrics} (CC sum, logical
+ * lines, and comment ratio). Normalization, weight, and name come verbatim from the Python source
  * (Python-calibrated thresholds 70/50/30/20, October 2025).
  */
 public final class MaintainabilityIndex extends Metric<Double> {
@@ -44,14 +44,12 @@ public final class MaintainabilityIndex extends Metric<Double> {
     double sum = 0.0;
     int counted = 0;
     for (ParsedFile file : files) {
-      // radon's mi_compute expects a radon-scale Halstead volume; this counter runs ~5x higher,
-      // which would unfairly subtract ~5.2*ln(5)≈8.4 raw MI points. Rescale to radon's magnitude.
-      double hv = HalsteadCounter.radonScaledVolume(file);
+      double hv = HalsteadCounter.volume(file);
       int cc = FileMetrics.totalCyclomaticComplexity(file);
-      int sloc = FileMetrics.sourceLines(file.source());
-      int commentLines = FileMetrics.commentLines(file);
-      double commentsPct = sloc == 0 ? 0.0 : ((double) commentLines / sloc) * 100.0;
-      double mi = miCompute(hv, cc, sloc, commentsPct);
+      int codeLines = FileMetrics.codeLines(file);
+      double commentsPct =
+          codeLines == 0 ? 0.0 : ((double) FileMetrics.commentLines(file) / codeLines) * 100.0;
+      double mi = miCompute(hv, cc, FileMetrics.logicalLines(file), commentsPct);
       sum += mi;
       counted++;
     }

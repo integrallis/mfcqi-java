@@ -146,7 +146,7 @@ internal class KotlinCodeDuplication : KotlinDoubleMetric("Code Duplication", 0.
   }
 }
 
-internal class KotlinDocumentationCoverage : KotlinDoubleMetric("Documentation Coverage", 0.45) {
+internal class KotlinDocumentationCoverage : KotlinDoubleMetric("Documentation Coverage", 0.4) {
   override fun extract(codebase: Path): Double {
     var total = 0
     var documented = 0
@@ -216,7 +216,9 @@ internal class KotlinRFCMetric : KotlinDoubleMetric("rfc", 0.65) {
           (methods + calls).toDouble()
         }
       }
-    return values.averageOrZero()
+    // Weighted by size, as in Java and Python, so tiny classes cannot hide a god class.
+    val total = values.sum()
+    return if (total == 0.0) 0.0 else values.sumOf { it * it } / total
   }
 
   override fun normalize(value: Double?): Double {
@@ -268,7 +270,8 @@ internal class KotlinDITMetric : KotlinDoubleMetric("dit", 0.6) {
 
 internal class KotlinMHFMetric : KotlinDoubleMetric("mhf", 0.55) {
   override fun extract(codebase: Path): Double {
-    val methods = analysis(codebase).files.flatMap { it.nodes("FunctionDeclaration") }
+    val methods =
+      analysis(codebase).files.flatMap { it.nodes("FunctionDeclaration") }.filterNot(::isTestCase)
     return if (methods.isEmpty()) 0.0
     else
       methods
@@ -278,7 +281,9 @@ internal class KotlinMHFMetric : KotlinDoubleMetric("mhf", 0.55) {
         .toDouble() / methods.size
   }
 
-  override fun normalize(value: Double?): Double = (value ?: 0.0).coerceIn(0.0, 1.0)
+  /** Same curve as Java and Python: 0.7 when nothing is hidden, rising to 1.0 at the target. */
+  override fun normalize(value: Double?): Double =
+    0.7 + 0.3 * ((value ?: 0.0) / 0.08).coerceIn(0.0, 1.0)
 }
 
 internal class KotlinCouplingBetweenObjects : KotlinDoubleMetric("Coupling Between Objects", 0.65) {
@@ -315,7 +320,7 @@ internal class KotlinLackOfCohesionOfMethods :
   override fun extract(codebase: Path): Double {
     val values =
       analysis(codebase).files.flatMap { file ->
-        file.nodes("ClassDeclaration").map { cls -> lcom(file, cls) }
+        file.nodes("ClassDeclaration").map { cls -> lcom(file, cls) }.filter { it > 0.0 }
       }
     return values.averageOrZero()
   }
@@ -409,44 +414,69 @@ private fun parameterCount(text: String): Int {
 
 private fun lineCount(text: String): Int = text.lineSequence().count()
 
+/**
+ * LCOM4 with the same rules as the Java metric: methods are related if they use a common property
+ * or one calls the other; test cases and trivial methods are left out; 0.0 if fewer than two
+ * remain.
+ */
 private fun lcom(file: KotlinFileAnalysis, cls: KotlinNodeFact): Double {
+  val nested =
+    listOf("ClassDeclaration", "ObjectDeclaration", "CompanionObject", "FunctionDeclaration")
+      .flatMap { file.within(cls, it) }
+  fun direct(node: KotlinNodeFact) =
+    nested.none { it !== node && it.start <= node.start && it.end >= node.end }
+
   val properties =
-    file
-      .within(cls, "PropertyDeclaration")
+    (file.within(cls, "PropertyDeclaration") + file.within(cls, "ClassParameter"))
+      .filter(::direct)
       .mapNotNull { PROPERTY_NAME.find(it.text)?.groupValues?.get(1) }
       .toSet()
-  val methods = file.within(cls, "FunctionDeclaration")
-  if (methods.size <= 1) return 0.0
-  val touched =
-    methods.associateWith { method ->
-      properties
-        .filter { Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(method.text) }
-        .toSet()
+  val bodies = mutableMapOf<String, String>()
+  file
+    .within(cls, "FunctionDeclaration")
+    .filter { direct(it) && !isTestCase(it) }
+    .forEach { function ->
+      val name = FUNCTION_NAME.find(function.text)?.groupValues?.get(1) ?: return@forEach
+      val body = file.within(function, "FunctionBody").minByOrNull { it.start }?.text ?: ""
+      if (name !in PROTOCOL_METHODS) bodies.merge(name, body) { a, b -> "$a\n$b" }
     }
-  val unseen = methods.toMutableSet()
-  var components = 0
-  while (unseen.isNotEmpty()) {
-    components++
-    val queue = ArrayDeque<KotlinNodeFact>()
-    queue += unseen.first()
-    while (queue.isNotEmpty()) {
-      val current = queue.removeFirst()
-      if (!unseen.remove(current)) continue
-      unseen
-        .filter { other ->
-          touched.getValue(current).intersect(touched.getValue(other)).isNotEmpty()
-        }
-        .forEach(queue::add)
-    }
+  fun used(body: String): Set<String> =
+    properties.filter { Regex("""\b$it\b""").containsMatchIn(body) }.toSet() +
+      bodies.keys
+        .filter { Regex("""(?:(?<![\w.])|\bthis\.)$it\s*\(""").containsMatchIn(body) }
+        .map { "$it()" }
+
+  val (trivial, relevant) = bodies.entries.partition { TRIVIAL_BODY.matches(it.value.trim()) }
+  if (relevant.size <= 1) return 0.0
+  val usedByTrivial = trivial.associate { "${it.key}()" to used(it.value) }
+  var groups = emptyList<Set<String>>()
+  for ((name, body) in relevant) {
+    val members = used(body)
+    val group = members + "$name()" + members.flatMap { usedByTrivial[it].orEmpty() }
+    val (related, unrelated) = groups.partition { it.intersect(group).isNotEmpty() }
+    groups = unrelated + listOf(group + related.flatten())
   }
-  return components.toDouble()
+  return groups.size.toDouble()
 }
+
+private fun isTestCase(function: KotlinNodeFact): Boolean =
+  TEST_CASE.containsMatchIn(function.text.substringBefore('{'))
 
 private fun List<Double>.averageOrZero(): Double = if (isEmpty()) 0.0 else average()
 
 private val CLASS_HEADER =
   Regex("""\b(?:class|interface)\s+([A-Za-z_]\w*)(?:[^{:]*:\s*([A-Za-z_][\w.<>, ]*))?""")
 private val PROPERTY_NAME = Regex("""\b(?:val|var)\s+([A-Za-z_]\w*)""")
+private val FUNCTION_NAME = Regex("""\bfun\s+(?:<[^>]*>\s*)?(?:[\w.<>?]+\.)?([A-Za-z_]\w*)\s*\(""")
+private val TEST_CASE = Regex("""@\w*Test\b|\bfun\s+test(?:_|[A-Z0-9]|\s*\()""")
+private val PROTOCOL_METHODS = setOf("toString", "equals", "hashCode", "compareTo")
+
+/** No body, or a single constant, name, plain assignment, or throw. */
+private val TRIVIAL_BODY =
+  Regex(
+    """|=\s*[-!]?(?:"[^"$]*"|[\w.]+)""" +
+      """|\{\s*(?:(?:return\s*)?[-!]?(?:"[^"$]*"|[\w.]+)|(?:this\.)?\w+\s*=\s*(?:"[^"$]*"|[\w.]+)|throw [^\n]*)?\s*}"""
+  )
 private val PRIVATE_MODIFIER = Regex("""\bprivate\b""")
 private val NON_PUBLIC_MODIFIER = Regex("""\b(?:private|protected|internal)\b""")
 private val KDOC_BEFORE_DECLARATION = Regex("""(?s)/\*\*(?:(?!\*/).)*\*/\s*$""")

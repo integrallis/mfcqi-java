@@ -21,12 +21,11 @@ class MHFMetricTest {
   }
 
   @Test
-  void normalize_isIdentityClampedToUnitInterval() {
-    assertThat(metric.normalize(0.0)).isEqualTo(0.0);
-    assertThat(metric.normalize(0.5)).isEqualTo(0.5);
-    assertThat(metric.normalize(1.0)).isEqualTo(1.0);
-    assertThat(metric.normalize(-0.1)).isEqualTo(0.0);
-    assertThat(metric.normalize(1.5)).isEqualTo(1.0);
+  void normalize_hidingNothingIsWeakEvidenceOnly() {
+    assertThat(metric.normalize(0.0)).isEqualTo(0.7);
+    assertThat(metric.normalize(0.04)).isCloseTo(0.85, within(1e-9));
+    assertThat(metric.normalize(0.08)).isCloseTo(1.0, within(1e-9));
+    assertThat(metric.normalize(0.9)).isCloseTo(1.0, within(1e-9));
   }
 
   @Test
@@ -56,7 +55,7 @@ class MHFMetricTest {
   }
 
   @Test
-  void extract_takesMaxAcrossClasses(@TempDir Path tmp) throws Exception {
+  void extract_measuresAllClassesTogether(@TempDir Path tmp) throws Exception {
     Path src = Files.createDirectories(tmp.resolve("src/main/java"));
     Files.writeString(
         src.resolve("Mixed.java"),
@@ -69,7 +68,23 @@ class MHFMetricTest {
             + "  private int y(){return 2;}\n"
             + "  public int z(){return 3;}\n"
             + "}");
-    // Mixed -> 0/2 = 0.0; Hidden -> 2/3. Max = 2/3.
-    assertThat(metric.extract(tmp)).isCloseTo(2.0 / 3.0, within(1e-9));
+    // Mixed hides 0 of 2, Hidden 2 of 3.
+    assertThat(metric.extract(tmp)).isCloseTo(2.0 / 5.0, within(1e-9));
+  }
+
+  @Test
+  void extract_countsConstructorsInTotalAndCoversRecords(@TempDir Path tmp) throws Exception {
+    Files.writeString(
+        tmp.resolve("R.java"),
+        "record R(int a) { R(String s) { this(1); } private int x() { return a; } }");
+    assertThat(metric.extract(tmp)).isCloseTo(0.5, within(1e-9));
+  }
+
+  @Test
+  void extract_ignoresInterfacesAndTestCases(@TempDir Path tmp) throws Exception {
+    Files.writeString(tmp.resolve("I.java"), "interface I { void a(); void b(); }");
+    Files.writeString(
+        tmp.resolve("T.java"), "class T { @Test void checks() {} private void helper() {} }");
+    assertThat(metric.extract(tmp)).isEqualTo(1.0);
   }
 }

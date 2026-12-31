@@ -131,4 +131,25 @@ class QualityGateEvaluatorTest {
     m.put(k2, v2);
     return m;
   }
+
+  @Test
+  void evaluate_snakeCaseGateKeysMatchDisplayNames() {
+    java.util.Map<String, Double> gates = new java.util.LinkedHashMap<>();
+    gates.put("cyclomatic_complexity", 0.7);
+    gates.put("cbo", 0.7);
+    gates.put("Halstead Volume", 0.7);
+    java.util.Map<String, Object> scores = new java.util.LinkedHashMap<>();
+    scores.put("Cyclomatic Complexity", 0.5);
+    scores.put("Coupling Between Objects", 0.9);
+    scores.put("Halstead Volume", 0.9);
+    java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+    result.put("mfcqi_score", 0.9);
+    result.put("metric_scores", scores);
+
+    QualityGateResult r =
+        new QualityGateEvaluator(new QualityGateConfig(java.util.Map.of(), gates)).evaluate(result);
+    assertThat(r.metricResults()).hasSize(3);
+    assertThat(r.failedCount()).isEqualTo(1);
+    assertThat(r.passed()).isFalse();
+  }
 }

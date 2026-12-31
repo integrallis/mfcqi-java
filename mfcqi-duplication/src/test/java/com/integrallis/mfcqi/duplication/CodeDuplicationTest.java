@@ -168,4 +168,12 @@ class CodeDuplicationTest {
             + "}");
     assertThat(metric.extract(tmp)).isPositive();
   }
+
+  @Test
+  void extract_closingBracesAreNotDuplication(@TempDir Path tmp) throws Exception {
+    Files.writeString(
+        tmp.resolve("A.java"), "class Alpha {\n int one() {\n {\n {\n }\n }\n }\n}\n");
+    Files.writeString(tmp.resolve("B.java"), "class Beta {\n int two() {\n {\n {\n }\n }\n }\n}\n");
+    assertThat(new CodeDuplication().extract(tmp)).isEqualTo(0.0);
+  }
 }

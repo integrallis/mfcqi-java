@@ -113,10 +113,13 @@ public final class JavaSourceFiles {
           .filter(p -> fileName(p).endsWith(".java"))
           .forEach(
               javaFile -> {
-                if (isExcluded(javaFile)) {
+                // Only directories below the analyzed root count: a project checked out under a
+                // parent named "build" or ".work" must still be analyzed.
+                Path relative = codebase.relativize(javaFile);
+                if (isExcluded(relative)) {
                   return;
                 }
-                if (excludeTests && isTestFile(javaFile)) {
+                if (excludeTests && isTestFile(relative)) {
                   return;
                 }
                 javaFiles.add(javaFile);

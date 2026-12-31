@@ -3,6 +3,8 @@ package com.integrallis.mfcqi.cli.commands;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.integrallis.mfcqi.cli.Main;
+import com.integrallis.mfcqi.metrics.architecture.ArchitectureAnalyzer;
+import com.integrallis.mfcqi.metrics.architecture.ArchitectureReport;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -70,6 +72,27 @@ class AnalyzeCommandTest {
     assertThat(out).contains("Score: 0.850");
     assertThat(out).contains("Cyclomatic Complexity");
     assertThat(out).contains("0.900");
+  }
+
+  @Test
+  void render_reportsArchitectureWithoutScoringIt(@TempDir Path tmp) throws Exception {
+    Files.writeString(tmp.resolve("A.java"), "class A { B b; }");
+    Files.writeString(tmp.resolve("B.java"), "class B { A a; }");
+    ArchitectureReport report = ArchitectureAnalyzer.analyze(tmp).orElseThrow();
+
+    String json =
+        AnalyzeCommand.renderJson(
+            tmp, 0.7, java.util.Map.of("security", 0.9), java.util.Map.of(), report, null);
+    com.fasterxml.jackson.databind.JsonNode root =
+        new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
+    assertThat(root.at("/architecture/modules/cycles").toString()).isEqualTo("[[\"A\",\"B\"]]");
+    assertThat(root.at("/architecture/modules/propagation_cost").asDouble()).isEqualTo(1.0);
+    assertThat(root.get("metric_scores").size()).isEqualTo(1);
+
+    assertThat(ReportDetails.renderArchitecture(report))
+        .contains("Modules: 2, dependency cycles: 1, propagation cost: 100%")
+        .contains("cycle of 2: A, B");
+    assertThat(ReportDetails.renderArchitecture(null)).isEmpty();
   }
 
   @Test

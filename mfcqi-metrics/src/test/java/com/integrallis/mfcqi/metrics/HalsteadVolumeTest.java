@@ -28,16 +28,15 @@ class HalsteadVolumeTest {
 
   @Test
   void normalize_atOrAboveUpperCutoffReturnsZero() {
-    // Java cutoff is 25000 (= Python's 5000 scaled by the ~5x token-model factor).
-    assertThat(metric.normalize(25000.0)).isEqualTo(0.0);
-    assertThat(metric.normalize(40000.0)).isEqualTo(0.0);
+    assertThat(metric.normalize(5000.0)).isEqualTo(0.0);
+    assertThat(metric.normalize(8000.0)).isEqualTo(0.0);
   }
 
   @Test
   void normalize_appliesTanhInBetween() {
-    // Java-recalibrated: 1 - tanh(V/12500). Spot-check V=12500 → 1 - tanh(1.0) ≈ 0.2384.
-    assertThat(metric.normalize(12500.0)).isCloseTo(1.0 - Math.tanh(1.0), within(1e-9));
-    assertThat(metric.normalize(2500.0)).isCloseTo(1.0 - Math.tanh(0.2), within(1e-9));
+    // Python: 1 - tanh(V/2500). Spot-check V=2500 → 1 - tanh(1.0) ≈ 0.2384.
+    assertThat(metric.normalize(2500.0)).isCloseTo(1.0 - Math.tanh(1.0), within(1e-9));
+    assertThat(metric.normalize(500.0)).isCloseTo(1.0 - Math.tanh(0.2), within(1e-9));
   }
 
   @Test
@@ -96,9 +95,22 @@ class HalsteadVolumeTest {
   @Test
   void extract_skipsUnparseableFiles(@TempDir Path tmp) throws Exception {
     Path src = Files.createDirectories(tmp.resolve("src/main/java"));
-    Files.writeString(src.resolve("Good.java"), "public class Good { int v() { return 1; } }");
+    Files.writeString(
+        src.resolve("Good.java"), "public class Good { int v(int a) { return a + 1; } }");
     Files.writeString(src.resolve("Bad.java"), "}}}}}");
 
     assertThat(metric.extract(tmp)).isPositive();
+  }
+
+  @Test
+  void extract_matchesRadonOnEquivalentPython(@TempDir Path tmp) throws Exception {
+    Files.writeString(
+        tmp.resolve("A.java"),
+        "class A { int n; boolean f(int a, int b) {\n"
+            + "  n += a * (b - 1); return a > 0 && b > 0 && !(n == 3); } }");
+    // radon.metrics.h_visit on the Python translation:
+    //   self.n += a * (b - 1); return a > 0 and b > 0 and not (self.n == 3)
+    // operators=8 (7 unique), operands=16 (12 unique)
+    assertThat(metric.extract(tmp)).isCloseTo(101.9503, within(0.01));
   }
 }

@@ -1,8 +1,10 @@
 package com.integrallis.mfcqi.metrics;
 
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
+import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.integrallis.mfcqi.core.Metric;
+import com.integrallis.mfcqi.metrics.internal.OoTypes;
 import com.integrallis.mfcqi.metrics.internal.ParsedFile;
 import com.integrallis.mfcqi.metrics.internal.ParsedSources;
 import java.nio.file.Path;
@@ -57,13 +59,13 @@ public final class DITMetric extends Metric<Double> {
     Map<String, String> inheritanceMap = new HashMap<>();
     Set<String> declaredClasses = new HashSet<>();
 
-    for (ClassOrInterfaceDeclaration cls :
-        file.compilationUnit().findAll(ClassOrInterfaceDeclaration.class)) {
+    for (TypeDeclaration<?> cls : OoTypes.in(file)) {
       String name = cls.getNameAsString();
       declaredClasses.add(name);
       // Python inspects bases[0] only — port that literal behavior.
-      if (!cls.getExtendedTypes().isEmpty()) {
-        ClassOrInterfaceType firstBase = cls.getExtendedTypes(0);
+      if (cls instanceof ClassOrInterfaceDeclaration
+          && !((ClassOrInterfaceDeclaration) cls).getExtendedTypes().isEmpty()) {
+        ClassOrInterfaceType firstBase = ((ClassOrInterfaceDeclaration) cls).getExtendedTypes(0);
         inheritanceMap.put(name, firstBase.getNameAsString());
       }
     }

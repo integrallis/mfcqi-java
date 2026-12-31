@@ -119,7 +119,7 @@ public final class CodeDuplication extends Metric<Double> {
     for (String line : lines) {
       String stripped = line.trim();
       // Python: `if stripped and not stripped.startswith("#")`. Java equivalent comment marker.
-      if (!stripped.isEmpty() && !stripped.startsWith("//")) {
+      if (!isStructural(stripped) && !stripped.startsWith("//")) {
         String normalized = normalizeLine(stripped);
         if (!normalized.isEmpty()) {
           out.add(normalized);
@@ -127,6 +127,14 @@ public final class CodeDuplication extends Metric<Double> {
       }
     }
     return out;
+  }
+
+  /**
+   * True for blank lines and lines of pure punctuation ({@code }}, {@code });}). Python has no such
+   * lines; counting them made any two short Java methods look like clones of each other.
+   */
+  private static boolean isStructural(String strippedLine) {
+    return strippedLine.chars().noneMatch(Character::isLetterOrDigit);
   }
 
   /** Port of {@code _normalize_line}. */
@@ -193,7 +201,7 @@ public final class CodeDuplication extends Metric<Double> {
       List<String> lines = new ArrayList<>();
       for (String raw : splitLines(content)) {
         String s = raw.trim();
-        if (!s.isEmpty()) {
+        if (!isStructural(s)) {
           lines.add(s);
         }
       }

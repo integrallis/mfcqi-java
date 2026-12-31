@@ -94,4 +94,40 @@ class KotlinMetricSuiteTest {
 
     assertThat(duplication.calculate(dir).normalizedValue()).isLessThan(1.0)
   }
+
+  private fun raw(dir: Path, metric: String, source: String): Double {
+    Files.writeString(dir.resolve("A.kt"), source)
+    return KotlinMetrics.all().single { it.name == metric }.calculate(dir).rawValue() as Double
+  }
+
+  @Test
+  fun lcomCountsUnrelatedMethodGroups(@TempDir dir: Path) {
+    val lcom = "Lack of Cohesion of Methods"
+    val related = "fun a() = x + 1\n fun b(): Int { return x + 2 }\n"
+    val unrelated = "fun c() = y + 1\n fun d(v: Int): Int { return v + 1 }\n"
+    fun cls(body: String) = "class A(private var x: Int) {\n var y = 0\n $body }"
+
+    assertThat(raw(dir, lcom, cls(related))).isEqualTo(1.0)
+    assertThat(raw(dir, lcom, cls(related + unrelated))).isEqualTo(3.0)
+    assertThat(raw(dir, lcom, cls("fun a() = b(1)\n fun b(v: Int) = v + 1"))).isEqualTo(1.0)
+    assertThat(raw(dir, lcom, cls("fun getIt() = x\n fun a() = getIt() + 1\n fun b() = x + 2")))
+      .isEqualTo(1.0)
+    val ignored =
+      """
+      fun label() = "a"
+      fun set(v: Int) { this.y = v }
+      fun stub() { }
+      override fun toString() = "a" + 1
+      @Test fun checks() { println(1 + 1) }
+      companion object { fun make() = A(1 + 1) }
+      """
+    assertThat(raw(dir, lcom, cls(related + ignored))).isEqualTo(1.0)
+  }
+
+  @Test
+  fun hidingNothingIsNotAFailure(@TempDir dir: Path) {
+    assertThat(raw(dir, "mhf", "class A { fun a() = 1\n @Test fun t() = 2 }")).isEqualTo(0.0)
+    val mhf = KotlinMetrics.all().single { it.name == "mhf" }
+    assertThat(mhf.calculate(dir).normalizedValue()).isEqualTo(0.7)
+  }
 }

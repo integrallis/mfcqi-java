@@ -36,6 +36,7 @@ public final class MFCQICalculator {
   private final Map<String, Metric<?>> metrics;
   private final java.util.function.Predicate<Path> analyzableSource;
   private final int parallelism;
+  private volatile Map<String, MetricStatus> lastMetricStatuses = Collections.emptyMap();
 
   private MFCQICalculator(Builder b) {
     this.metrics = Collections.unmodifiableMap(new LinkedHashMap<>(b.metrics));
@@ -61,6 +62,7 @@ public final class MFCQICalculator {
    */
   public double calculate(Path codebase) {
     if (codebase == null || hasNoAnalyzableSource(codebase)) {
+      lastMetricStatuses = Collections.emptyMap();
       // Mirrors mfcqi/calculator.py:115 — empty codebases get 0.0, not a partial score from
       // metrics that happen to default to 1.0 on no input.
       return 0.0;
@@ -68,7 +70,7 @@ public final class MFCQICalculator {
     if (metrics.isEmpty()) {
       return 0.0;
     }
-    return geometricMean(new ArrayList<>(metricScores(codebase).values()));
+    return overallScore(metricScores(codebase));
   }
 
   /**
@@ -78,6 +80,7 @@ public final class MFCQICalculator {
   public Map<String, Double> detailedMetrics(Path codebase) {
     Map<String, Double> out = new LinkedHashMap<>();
     if (codebase == null || hasNoAnalyzableSource(codebase)) {
+      lastMetricStatuses = Collections.emptyMap();
       // Empty codebase: emit the standard set of metric keys with 0.0 each so the JSON/SARIF
       // schema is stable. Mirrors Python's get_detailed_metrics empty-path branch.
       for (Metric<?> m : metrics.values()) {
@@ -86,30 +89,47 @@ public final class MFCQICalculator {
       out.put("mfcqi_score", 0.0);
       return out;
     }
-    out.putAll(metricScores(codebase));
-    out.put("mfcqi_score", geometricMean(new ArrayList<>(out.values())));
+    Map<String, Double> scores = metricScores(codebase);
+    out.putAll(scores);
+    out.put("mfcqi_score", overallScore(scores));
     return out;
   }
 
+  /**
+   * Per-metric outcomes of the most recent calculation on this instance, in registration order.
+   * Empty before the first calculation and when the codebase had no analyzable source.
+   *
+   * @return an unmodifiable map from metric name to status
+   */
+  public Map<String, MetricStatus> lastMetricStatuses() {
+    return lastMetricStatuses;
+  }
+
   private Map<String, Double> metricScores(Path codebase) {
+    Map<String, MetricStatus> statuses = evaluate(codebase);
+    lastMetricStatuses = Collections.unmodifiableMap(statuses);
+    Map<String, Double> out = new LinkedHashMap<>();
+    statuses.forEach((name, status) -> out.put(name, status.normalizedValue()));
+    return out;
+  }
+
+  private Map<String, MetricStatus> evaluate(Path codebase) {
+    Map<String, MetricStatus> out = new LinkedHashMap<>();
     if (parallelism <= 1 || metrics.size() <= 1) {
-      Map<String, Double> out = new LinkedHashMap<>();
       for (Map.Entry<String, Metric<?>> e : metrics.entrySet()) {
-        out.put(e.getKey(), safeNormalize(e.getValue(), codebase));
+        out.put(e.getKey(), safeEvaluate(e.getValue(), codebase));
       }
       return out;
     }
 
     ExecutorService executor = Executors.newFixedThreadPool(Math.min(parallelism, metrics.size()));
     try {
-      Map<String, Future<Double>> futures = new LinkedHashMap<>();
+      Map<String, Future<MetricStatus>> futures = new LinkedHashMap<>();
       for (Map.Entry<String, Metric<?>> e : metrics.entrySet()) {
         Metric<?> metric = e.getValue();
-        futures.put(e.getKey(), executor.submit(() -> safeNormalize(metric, codebase)));
+        futures.put(e.getKey(), executor.submit(() -> safeEvaluate(metric, codebase)));
       }
-
-      Map<String, Double> out = new LinkedHashMap<>();
-      for (Map.Entry<String, Future<Double>> e : futures.entrySet()) {
+      for (Map.Entry<String, Future<MetricStatus>> e : futures.entrySet()) {
         out.put(e.getKey(), safeGet(e.getKey(), e.getValue()));
       }
       return out;
@@ -132,27 +152,26 @@ public final class MFCQICalculator {
     return !JavaSourceFiles.findAll(codebase).isEmpty();
   }
 
-  private static <T> double safeNormalize(Metric<T> metric, Path codebase) {
+  private static <T> MetricStatus safeEvaluate(Metric<T> metric, Path codebase) {
     try {
       T raw = metric.extract(codebase);
-      double n = metric.normalize(raw);
-      return clamp01(n);
+      return MetricStatus.ok(raw, clamp01(metric.normalize(raw)));
     } catch (RuntimeException e) {
       LOG.debug("Metric '{}' failed; using 0.0", metric.getName(), e);
-      return 0.0;
+      return MetricStatus.failed(e);
     }
   }
 
-  private static double safeGet(String metricName, Future<Double> future) {
+  private static MetricStatus safeGet(String metricName, Future<MetricStatus> future) {
     try {
       return future.get();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       LOG.debug("Metric '{}' interrupted; using 0.0", metricName, e);
-      return 0.0;
+      return MetricStatus.failed(e);
     } catch (ExecutionException e) {
       LOG.debug("Metric '{}' failed; using 0.0", metricName, e);
-      return 0.0;
+      return MetricStatus.failed(e);
     }
   }
 
@@ -163,23 +182,32 @@ public final class MFCQICalculator {
     return Math.max(0.0, Math.min(1.0, v));
   }
 
-  /**
-   * Geometric mean with a 0.1 floor applied per value. Returns 0.0 for an empty input. Matches the
-   * algorithm in {@code mfcqi.calculator._calculate_geometric_mean}.
-   */
+  private double overallScore(Map<String, Double> scores) {
+    List<Double> weights = new ArrayList<>();
+    for (String name : scores.keySet()) {
+      weights.add(metrics.get(name).getWeight());
+    }
+    return geometricMean(new ArrayList<>(scores.values()), weights);
+  }
+
+  /** Geometric mean with equal weights. */
   static double geometricMean(List<Double> values) {
-    if (values == null || values.isEmpty()) {
-      return 0.0;
+    return values == null ? 0.0 : geometricMean(values, Collections.nCopies(values.size(), 1.0));
+  }
+
+  /**
+   * Weighted geometric mean {@code (product of v_i^w_i)^(1 / sum of w_i)} with a 0.1 floor applied
+   * per value. Returns 0.0 for an empty input or no positive weight. Matches the algorithm in
+   * {@code mfcqi.calculator._calculate_geometric_mean}.
+   */
+  static double geometricMean(List<Double> values, List<Double> weights) {
+    double logSum = 0.0;
+    double totalWeight = 0.0;
+    for (int i = 0; i < values.size(); i++) {
+      logSum += weights.get(i) * Math.log(Math.max(values.get(i), GEOMETRIC_MEAN_FLOOR));
+      totalWeight += weights.get(i);
     }
-    double product = 1.0;
-    for (double v : values) {
-      product *= Math.max(v, GEOMETRIC_MEAN_FLOOR);
-    }
-    if (Double.isNaN(product) || Double.isInfinite(product) || product <= 0.0) {
-      return 0.0;
-    }
-    double mean = Math.pow(product, 1.0 / values.size());
-    return clamp01(mean);
+    return totalWeight <= 0.0 ? 0.0 : clamp01(Math.exp(logSum / totalWeight));
   }
 
   /** Fluent builder for {@link MFCQICalculator}. */
@@ -205,8 +233,9 @@ public final class MFCQICalculator {
     }
 
     /**
-     * Registers a metric, keyed by its {@link Metric#getName()}. Re-adding a metric with the same
-     * name replaces the previous one.
+     * Registers a metric, keyed by its {@link Metric#getName()}. Its {@link Metric#getWeight()}
+     * determines its influence on the overall score. Re-adding a metric with the same name replaces
+     * the previous one.
      *
      * @param metric the metric to add (must not be {@code null})
      * @return this builder, for chaining

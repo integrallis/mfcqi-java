@@ -1,55 +1,95 @@
 package com.integrallis.mfcqi.metrics.internal;
 
+import com.github.javaparser.JavaToken;
 import com.github.javaparser.Position;
+import com.github.javaparser.ast.ImportDeclaration;
+import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.comments.Comment;
 import com.github.javaparser.ast.nodeTypes.NodeWithRange;
+import com.github.javaparser.ast.stmt.BlockStmt;
+import com.github.javaparser.ast.stmt.CatchClause;
+import com.github.javaparser.ast.stmt.EmptyStmt;
+import com.github.javaparser.ast.stmt.IfStmt;
+import com.github.javaparser.ast.stmt.LabeledStmt;
+import com.github.javaparser.ast.stmt.LocalClassDeclarationStmt;
+import com.github.javaparser.ast.stmt.LocalRecordDeclarationStmt;
+import com.github.javaparser.ast.stmt.Statement;
+import com.github.javaparser.ast.stmt.SwitchEntry;
+import com.github.javaparser.ast.stmt.TryStmt;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 
 /**
- * File-level helpers for the Maintainability Index port. Produces SLOC and comment-line counts
- * roughly equivalent to radon's {@code raw.sloc} / {@code raw.comments} (which are inputs to {@code
- * mi_compute} via {@code mi_parameters}). Per-file CC and HV come from {@link CyclomaticUnits} and
- * {@link HalsteadCounter} respectively.
- *
- * <p>Java equivalence note: radon's "logical LOC" (statement count) is not directly available from
- * JavaParser without extra walking; this port uses physical SLOC (non-blank source lines) as the
- * analog, since the radon formula uses LLOC where the divergence is typically small for idiomatic
- * code. The MI formula is otherwise translated verbatim.
+ * File-level inputs to the Maintainability Index, matching what radon's {@code mi_parameters} feeds
+ * {@code mi_compute}: logical lines of code, and comment lines as a percentage of code lines. Using
+ * physical lines instead would penalize Java for closing braces and for its Javadoc.
  */
 public final class FileMetrics {
 
   private FileMetrics() {}
 
-  /** Number of non-blank source lines in {@code source}. */
-  public static int sourceLines(String source) {
-    if (source == null || source.isEmpty()) {
-      return 0;
+  /** Physical lines holding at least one code token (radon's {@code raw.sloc}). */
+  public static int codeLines(ParsedFile file) {
+    Set<Integer> lines = new HashSet<>();
+    file.compilationUnit()
+        .getTokenRange()
+        .ifPresent(
+            tokens -> {
+              for (JavaToken token : tokens) {
+                if (!token.getCategory().isWhitespaceOrComment()) {
+                  token.getRange().ifPresent(r -> lines.add(r.begin.line));
+                }
+              }
+            });
+    return lines.size();
+  }
+
+  /** Logical lines: statements, clauses, and declarations (radon's {@code raw.lloc}). */
+  public static int logicalLines(ParsedFile file) {
+    int[] count = {0};
+    file.compilationUnit().walk(node -> count[0] += logicalLinesOf(node));
+    return count[0];
+  }
+
+  private static int logicalLinesOf(Node node) {
+    if (node instanceof BlockStmt
+        || node instanceof EmptyStmt
+        || node instanceof LabeledStmt
+        || node instanceof LocalClassDeclarationStmt
+        || node instanceof LocalRecordDeclarationStmt) {
+      return 0; // Pure containers: their contents are counted.
     }
-    int count = 0;
-    for (String line : source.split("\\r?\\n", -1)) {
-      if (!line.trim().isEmpty()) {
-        count++;
-      }
+    if (node instanceof IfStmt) {
+      // "else if" is the nested IfStmt; a plain "else" is a logical line of its own.
+      boolean plainElse =
+          ((IfStmt) node).getElseStmt().filter(e -> !(e instanceof IfStmt)).isPresent();
+      return plainElse ? 2 : 1;
     }
-    return count;
+    if (node instanceof TryStmt) {
+      return ((TryStmt) node).getFinallyBlock().isPresent() ? 2 : 1;
+    }
+    boolean counted =
+        node instanceof Statement
+            || node instanceof CatchClause
+            || node instanceof SwitchEntry
+            || node instanceof BodyDeclaration
+            || node instanceof ImportDeclaration;
+    return counted ? 1 : 0;
   }
 
   /**
-   * Number of distinct source lines covered by Javadoc, block, or line comments in {@code file} —
-   * equivalent to {@code raw.comments + raw.multi} in radon's {@code mi_parameters} when {@code
-   * count_multi=True} (the default for {@code multi=False} in {@code mi_visit} excludes triple-
-   * string docstrings, which Java doesn't have, so all Java comments count uniformly).
+   * Distinct lines covered by line and block comments. Javadoc is excluded, like docstrings in the
+   * Python reference ({@code mi_visit(multi=False)}); it is scored by Documentation Coverage.
    */
   public static int commentLines(ParsedFile file) {
     Set<Integer> lines = new HashSet<>();
-    for (Comment c : file.compilationUnit().getAllContainedComments()) {
-      addRange(c, lines);
+    for (Comment c : file.compilationUnit().getAllComments()) {
+      if (!c.isJavadocComment()) {
+        addRange(c, lines);
+      }
     }
-    // Orphan comments (e.g., trailing) are also exposed via getAllContainedComments(), so we
-    // additionally pick up any comments attached at the compilation-unit level.
-    file.compilationUnit().getComment().ifPresent(c -> addRange(c, lines));
     return lines.size();
   }
 

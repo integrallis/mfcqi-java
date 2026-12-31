@@ -1,16 +1,15 @@
 package com.integrallis.mfcqi.metrics;
 
-import com.github.javaparser.ast.Node;
-import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
+import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.integrallis.mfcqi.core.Metric;
+import com.integrallis.mfcqi.metrics.internal.OoTypes;
 import com.integrallis.mfcqi.metrics.internal.ParsedFile;
 import com.integrallis.mfcqi.metrics.internal.ParsedSources;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -23,8 +22,10 @@ import java.util.Set;
  * invocations by reading {@code node.func.attr}). The Java analog walks each class declaration's
  * methods plus every {@link MethodCallExpr} contained in its tree.
  *
- * <p>Returns the maximum RFC across all classes (mirrors {@code get_max_rfc}). Normalization is the
- * verbatim piecewise-linear curve from the Python source (Python-calibrated, October 2025).
+ * <p>Returns the average RFC across all classes, each weighted by its own RFC. The maximum would
+ * judge a whole codebase by one class, and a plain mean would let many tiny classes hide a god
+ * class. Normalization is the verbatim piecewise-linear curve from the Python source
+ * (Python-calibrated, October 2025).
  */
 public final class RFCMetric extends Metric<Double> {
 
@@ -38,17 +39,16 @@ public final class RFCMetric extends Metric<Double> {
   @Override
   public Double extract(Path codebase) {
     List<ParsedFile> files = ParsedSources.parseAll(codebase);
-    int max = 0;
+    double total = 0.0;
+    double weighted = 0.0;
     for (ParsedFile file : files) {
-      for (ClassOrInterfaceDeclaration cls :
-          file.compilationUnit().findAll(ClassOrInterfaceDeclaration.class)) {
+      for (TypeDeclaration<?> cls : OoTypes.in(file)) {
         int rfc = rfcForClass(cls);
-        if (rfc > max) {
-          max = rfc;
-        }
+        total += rfc;
+        weighted += (double) rfc * rfc;
       }
     }
-    return (double) max;
+    return total == 0.0 ? 0.0 : weighted / total;
   }
 
   /**
@@ -67,7 +67,7 @@ public final class RFCMetric extends Metric<Double> {
    *       class.
    * </ul>
    */
-  private static int rfcForClass(ClassOrInterfaceDeclaration cls) {
+  private static int rfcForClass(TypeDeclaration<?> cls) {
     Set<String> localMethods = new HashSet<>();
     for (MethodDeclaration md : cls.getMethods()) {
       localMethods.add(md.getNameAsString());
@@ -77,23 +77,12 @@ public final class RFCMetric extends Metric<Double> {
       if (!call.getScope().isPresent()) {
         continue; // bare call (e.g. helper()) — Python's attr guard excludes these
       }
-      if (!enclosingTypeIs(call, cls)) {
+      if (!OoTypes.directlyEncloses(cls, call)) {
         continue; // call lives inside a nested type — Python attributes it to that type
       }
       remoteCalls.add(call.getNameAsString());
     }
     return localMethods.size() + remoteCalls.size();
-  }
-
-  /** True if the nearest enclosing class/interface declaration of {@code node} is {@code cls}. */
-  private static boolean enclosingTypeIs(Node node, ClassOrInterfaceDeclaration cls) {
-    for (Optional<Node> p = node.getParentNode(); p.isPresent(); p = p.get().getParentNode()) {
-      Node ancestor = p.get();
-      if (ancestor instanceof ClassOrInterfaceDeclaration) {
-        return ancestor == cls;
-      }
-    }
-    return false;
   }
 
   @Override

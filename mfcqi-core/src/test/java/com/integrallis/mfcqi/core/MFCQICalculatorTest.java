@@ -3,6 +3,7 @@ package com.integrallis.mfcqi.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
@@ -31,6 +32,60 @@ class MFCQICalculatorTest {
     // 0.0 should be lifted to 0.1 before multiplying so a single zero does not collapse the score.
     double mean = MFCQICalculator.geometricMean(Arrays.asList(0.0, 1.0));
     assertThat(mean).isCloseTo(Math.sqrt(0.1), within(1e-9));
+  }
+
+  @Test
+  void geometricMean_appliesWeights() {
+    assertThat(MFCQICalculator.geometricMean(Arrays.asList(0.5, 1.0), Arrays.asList(3.0, 1.0)))
+        .isCloseTo(Math.pow(0.5, 0.75), within(1e-9));
+    assertThat(MFCQICalculator.geometricMean(Arrays.asList(0.5), Arrays.asList(0.0)))
+        .isEqualTo(0.0);
+  }
+
+  @Test
+  void calculate_usesMetricWeights(@TempDir Path tmp) throws Exception {
+    Files.writeString(tmp.resolve("A.java"), "class A {}");
+    MFCQICalculator calculator =
+        MFCQICalculator.builder()
+            .addMetric(new WeightedStub("heavy", 0.5, 0.9))
+            .addMetric(new WeightedStub("light", 1.0, 0.1))
+            .build();
+    double expected = Math.pow(0.5, 0.9);
+    assertThat(calculator.calculate(tmp)).isCloseTo(expected, within(1e-9));
+    assertThat(calculator.detailedMetrics(tmp).get("mfcqi_score"))
+        .isCloseTo(expected, within(1e-9));
+  }
+
+  private static final class WeightedStub extends Metric<Double> {
+    private final String name;
+    private final double score;
+    private final double weight;
+
+    WeightedStub(String name, double score, double weight) {
+      this.name = name;
+      this.score = score;
+      this.weight = weight;
+    }
+
+    @Override
+    public Double extract(Path codebase) {
+      return score;
+    }
+
+    @Override
+    public double normalize(Double value) {
+      return value;
+    }
+
+    @Override
+    public double getWeight() {
+      return weight;
+    }
+
+    @Override
+    public String getName() {
+      return name;
+    }
   }
 
   @Test
@@ -272,6 +327,62 @@ class MFCQICalculatorTest {
         throw new AssertionError(e);
       }
       return super.extract(codebase);
+    }
+  }
+
+  @Test
+  void lastMetricStatuses_distinguishesFailureFromLowScore(@TempDir Path tmp) throws Exception {
+    Files.writeString(tmp.resolve("A.java"), "class A {}");
+    for (int parallelism : new int[] {1, 2}) {
+      MFCQICalculator calculator =
+          MFCQICalculator.builder()
+              .parallelism(parallelism)
+              .addMetric(new StatusStub("low", false))
+              .addMetric(new StatusStub("broken", true))
+              .build();
+      assertThat(calculator.lastMetricStatuses()).isEmpty();
+      calculator.detailedMetrics(tmp);
+      MetricStatus low = calculator.lastMetricStatuses().get("low");
+      MetricStatus broken = calculator.lastMetricStatuses().get("broken");
+      assertThat(low.status()).isEqualTo("ok");
+      assertThat(low.rawValue()).isEqualTo(0.0);
+      assertThat(low.error()).isNull();
+      assertThat(broken.status()).isEqualTo("failed");
+      assertThat(broken.error()).isEqualTo("scanner crashed");
+      assertThat(broken.normalizedValue()).isEqualTo(0.0);
+    }
+  }
+
+  private static final class StatusStub extends Metric<Double> {
+    private final String name;
+    private final boolean fails;
+
+    StatusStub(String name, boolean fails) {
+      this.name = name;
+      this.fails = fails;
+    }
+
+    @Override
+    public Double extract(Path codebase) {
+      if (fails) {
+        throw new IllegalStateException("scanner crashed");
+      }
+      return 0.0;
+    }
+
+    @Override
+    public double normalize(Double value) {
+      return value;
+    }
+
+    @Override
+    public double getWeight() {
+      return 1.0;
+    }
+
+    @Override
+    public String getName() {
+      return name;
     }
   }
 }

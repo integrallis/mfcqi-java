@@ -6,13 +6,17 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
+import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.NameExpr;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
+import com.github.javaparser.ast.nodeTypes.NodeWithImplements;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
 import com.integrallis.mfcqi.core.Metric;
+import com.integrallis.mfcqi.metrics.internal.OoTypes;
 import com.integrallis.mfcqi.metrics.internal.ParsedFile;
 import com.integrallis.mfcqi.metrics.internal.ParsedSources;
 import java.nio.file.Path;
@@ -88,6 +92,22 @@ public final class CouplingBetweenObjects extends Metric<Double> {
         "Iterable",
         // Misc:
         "Number",
+        "Comparable",
+        "Runnable",
+        "AutoCloseable",
+        "Record",
+        "Enum",
+        "Class",
+        "StringBuilder",
+        "Thread",
+        "IllegalArgumentException",
+        "IllegalStateException",
+        "UnsupportedOperationException",
+        "NullPointerException",
+        "IndexOutOfBoundsException",
+        "ArithmeticException",
+        "InterruptedException",
+        "AssertionError",
         "Throwable",
         "Exception",
         "RuntimeException",
@@ -123,8 +143,7 @@ public final class CouplingBetweenObjects extends Metric<Double> {
     int count = 0;
     for (ParsedFile file : files) {
       Set<String> jdkTypes = jdkImportedSimpleNames(file.compilationUnit());
-      for (ClassOrInterfaceDeclaration cls :
-          file.compilationUnit().findAll(ClassOrInterfaceDeclaration.class)) {
+      for (TypeDeclaration<?> cls : OoTypes.in(file)) {
         sum += cboForClass(cls, jdkTypes);
         count++;
       }
@@ -132,7 +151,7 @@ public final class CouplingBetweenObjects extends Metric<Double> {
     return count == 0 ? 0.0 : sum / count;
   }
 
-  private static double cboForClass(ClassOrInterfaceDeclaration cls, Set<String> jdkTypes) {
+  private static double cboForClass(TypeDeclaration<?> cls, Set<String> jdkTypes) {
     Set<String> coupled = new HashSet<>();
     coupled.addAll(methodCoupling(cls));
     coupled.addAll(annotationCoupling(cls));
@@ -174,7 +193,7 @@ public final class CouplingBetweenObjects extends Metric<Double> {
   }
 
   /** Port of {@code _get_method_coupling}. */
-  private static Set<String> methodCoupling(ClassOrInterfaceDeclaration cls) {
+  private static Set<String> methodCoupling(TypeDeclaration<?> cls) {
     Set<String> coupled = new HashSet<>();
     for (MethodDeclaration md : cls.findAll(MethodDeclaration.class)) {
       addType(md.getType(), coupled);
@@ -186,7 +205,7 @@ public final class CouplingBetweenObjects extends Metric<Double> {
   }
 
   /** Port of {@code _get_annotation_coupling}. */
-  private static Set<String> annotationCoupling(ClassOrInterfaceDeclaration cls) {
+  private static Set<String> annotationCoupling(TypeDeclaration<?> cls) {
     Set<String> coupled = new HashSet<>();
     for (VariableDeclarator vd : cls.findAll(VariableDeclarator.class)) {
       addType(vd.getType(), coupled);
@@ -195,7 +214,7 @@ public final class CouplingBetweenObjects extends Metric<Double> {
   }
 
   /** Port of {@code _get_usage_coupling}. */
-  private static Set<String> usageCoupling(ClassOrInterfaceDeclaration cls) {
+  private static Set<String> usageCoupling(TypeDeclaration<?> cls) {
     Set<String> coupled = new HashSet<>();
     for (FieldAccessExpr fa : cls.findAll(FieldAccessExpr.class)) {
       // Python: `obj.attr` — collect `obj`. Java FieldAccessExpr scope is the qualifier.
@@ -203,6 +222,10 @@ public final class CouplingBetweenObjects extends Metric<Double> {
       if (scope instanceof NameExpr) {
         coupled.add(((NameExpr) scope).getNameAsString());
       }
+    }
+    // Python's `Foo()` is a call to a name; the Java analog is `new Foo()`.
+    for (ObjectCreationExpr creation : cls.findAll(ObjectCreationExpr.class)) {
+      addType(creation.getType(), coupled);
     }
     for (MethodCallExpr call : cls.findAll(MethodCallExpr.class)) {
       // Only qualified calls `obj.method()` couple to `obj`. An unqualified `foo()` in Java is a
@@ -219,13 +242,17 @@ public final class CouplingBetweenObjects extends Metric<Double> {
   }
 
   /** Port of {@code _get_inheritance_coupling}. Includes implements (Java-specific). */
-  private static Set<String> inheritanceCoupling(ClassOrInterfaceDeclaration cls) {
+  private static Set<String> inheritanceCoupling(TypeDeclaration<?> cls) {
     Set<String> coupled = new HashSet<>();
-    for (ClassOrInterfaceType base : cls.getExtendedTypes()) {
-      coupled.add(base.getNameAsString());
+    if (cls instanceof ClassOrInterfaceDeclaration) {
+      for (ClassOrInterfaceType base : ((ClassOrInterfaceDeclaration) cls).getExtendedTypes()) {
+        coupled.add(base.getNameAsString());
+      }
     }
-    for (ClassOrInterfaceType iface : cls.getImplementedTypes()) {
-      coupled.add(iface.getNameAsString());
+    if (cls instanceof NodeWithImplements) {
+      for (ClassOrInterfaceType iface : ((NodeWithImplements<?>) cls).getImplementedTypes()) {
+        coupled.add(iface.getNameAsString());
+      }
     }
     return coupled;
   }
