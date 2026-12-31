@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build the macOS Intel (x86_64) native binary on an Intel Mac and upload it to a release.
 #
-# Fallback for the native workflow, which normally does all of this on GitHub's Intel runner. Use
-# it if that runner is unavailable: GraalVM native-image cannot cross-compile, so the binary must be
-# built on Intel hardware. The script also adds the binary to the Homebrew formula after the automated
-# native workflow publishes the Apple Silicon/Linux formula.
+# Fallback for the native workflow, which normally builds this binary on GitHub's Intel runner on a
+# best-effort basis. Use it if that build failed or the runner is unavailable: GraalVM native-image
+# cannot cross-compile, so the binary must be built on Intel hardware. The script also adds the
+# binary to the Homebrew formula, which the workflow publishes without Intel macOS in that case.
 #
 # Prerequisites on the Intel Mac:
 #   - This repo, checked out at the release tag you are building for.
@@ -130,6 +130,10 @@ BREW_MFCQI="$(brew --prefix mfcqi)/bin/mfcqi"
 file "$BREW_MFCQI" | grep -Fq "x86_64"
 "$BREW_MFCQI" --version | grep -Fq "mfcqi-java $VERSION"
 
-echo "Promoting $TAG from prerelease to final..."
-gh release edit "$TAG" --prerelease=false --latest
+# The native workflow normally promotes the release already; an older final release must not
+# become the latest one.
+if [ "$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)" = "true" ]; then
+  echo "Promoting $TAG from prerelease to final..."
+  gh release edit "$TAG" --prerelease=false --latest
+fi
 echo "Done. Intel-mac users can install mfcqi with Homebrew, install.sh, or direct download."
