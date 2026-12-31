@@ -1,5 +1,6 @@
 package com.integrallis.mfcqi.depssecurity;
 
+import com.integrallis.mfcqi.core.JavaSourceFiles;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -59,7 +60,9 @@ public final class DependencyExtractor {
     }
     List<Dependency> deps = new ArrayList<>();
     try (Stream<Path> walk = Files.walk(root)) {
+      // Build output and installed packages declare dependencies too, but not this project's.
       walk.filter(Files::isRegularFile)
+          .filter(p -> JavaSourceFiles.shouldAnalyzeFile(root.relativize(p)))
           .forEach(
               p -> {
                 String name = p.getFileName().toString();

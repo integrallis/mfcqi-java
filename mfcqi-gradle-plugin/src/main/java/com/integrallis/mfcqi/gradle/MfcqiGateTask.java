@@ -80,6 +80,8 @@ public abstract class MfcqiGateTask extends DefaultTask {
     Map<String, Object> analysisResult = new LinkedHashMap<>();
     analysisResult.put("mfcqi_score", overall);
     analysisResult.put("metric_scores", metricScores);
+    analysisResult.put("unavailable_metrics", calculator.unavailableMetrics());
+    calculator.incompleteAnalysis().forEach(line -> getLogger().warn(line));
 
     QualityGateResult result = new QualityGateEvaluator(config).evaluate(analysisResult);
 
@@ -88,10 +90,10 @@ public abstract class MfcqiGateTask extends DefaultTask {
           .lifecycle(
               String.format(
                   Locale.ROOT,
-                  "  [%s] %-28s %.3f (>= %.3f)",
+                  "  [%s] %-28s %s (>= %.3f)",
                   metric.passed() ? "PASS" : "FAIL",
                   metric.metric(),
-                  metric.actual(),
+                  metric.actualText(),
                   metric.threshold()));
     }
 

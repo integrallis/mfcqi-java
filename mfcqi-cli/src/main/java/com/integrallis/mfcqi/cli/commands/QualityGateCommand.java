@@ -54,10 +54,12 @@ public final class QualityGateCommand implements Callable<Integer> {
     Map<String, Object> analysisResult = new LinkedHashMap<>();
     analysisResult.put("mfcqi_score", overall);
     analysisResult.put("metric_scores", metricScores);
+    analysisResult.put("unavailable_metrics", calc.unavailableMetrics());
 
     QualityGateResult r = new QualityGateEvaluator(config).evaluate(analysisResult);
 
     System.out.println("MFCQI score: " + String.format(Locale.ROOT, "%.3f", overall));
+    calc.incompleteAnalysis().forEach(System.out::println);
     System.out.println("Overall gate: " + (r.overallResult() ? "PASS" : "FAIL"));
     for (QualityGateResult.MetricResult mr : r.metricResults()) {
       System.out.println(
@@ -66,7 +68,7 @@ public final class QualityGateCommand implements Callable<Integer> {
               + " "
               + mr.metric()
               + ": "
-              + String.format(Locale.ROOT, "%.3f", mr.actual())
+              + mr.actualText()
               + " (threshold "
               + String.format(Locale.ROOT, "%.3f", mr.threshold())
               + ")");

@@ -102,4 +102,5 @@ List<Metric<?>> fullSuite = KotlinMetrics.all();
 
 - Add a Kotlin-specific tool-output collector for grounded LLM recommendations.
 - Add KMP source-set awareness and `expect`/`actual` de-duplication.
+- Report more precise reasons for Kotlin syntax errors; only the line is known today.
 - Expand real-repository calibration fixtures as Kotlin syntax and PMD evolve.

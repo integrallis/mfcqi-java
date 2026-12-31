@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Reports list source files that could not be parsed, with line and reason, instead of silently
+  leaving them out of the score. JSON has `source_files`; SARIF has tool notifications.
+  Kotlin files with syntax errors are now detected; their readable parts used to be scored.
+- Releases include an Intel macOS binary built by CI, also served by Homebrew.
+
+### Changed
+- A dependency scan that fails, for example offline, no longer gets a perfect score. Dependency
+  Security has the status `unavailable` and is left out of the score, and a quality gate on it fails.
+  If other dependencies are known to be vulnerable, the metric is still scored, with a warning.
+- A codebase in which no file can be parsed scores 0.0.
+- API: `VulnerabilityScanner.scan` throws `VulnerabilityScanException` if a lookup fails, and
+  `MetricUnavailableException` lets a metric report that it could not be measured.
+
+### Fixed
+- Dependency Security ignores `pom.xml` and Gradle files in build output.
+
 ## [0.8.0] - 2026-12-31
 
 **Scores change for most code, mostly upward. Review `--min-score` and quality gate thresholds when

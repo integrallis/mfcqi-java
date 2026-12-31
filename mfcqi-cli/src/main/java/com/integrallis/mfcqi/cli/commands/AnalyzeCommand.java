@@ -15,6 +15,7 @@ import com.integrallis.mfcqi.cli.ToolOutputCollector;
 import com.integrallis.mfcqi.core.JavaSourceFiles;
 import com.integrallis.mfcqi.core.MFCQICalculator;
 import com.integrallis.mfcqi.core.MetricStatus;
+import com.integrallis.mfcqi.core.SourceCoverage;
 import com.integrallis.mfcqi.core.Version;
 import com.integrallis.mfcqi.engine.MFCQIDefaults;
 import com.integrallis.mfcqi.kotlin.KotlinMetrics;
@@ -33,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -144,6 +146,13 @@ public final class AnalyzeCommand implements Callable<Integer> {
   /** Per-metric outcomes of the last run, reported in JSON output. */
   private Map<String, MetricStatus> metricStatuses = Map.of();
 
+  /** What the score is missing, in plain text; empty for a complete analysis. */
+  private List<String> incomplete = List.of();
+
+  private SourceCoverage sourceCoverage = SourceCoverage.NONE;
+
+  private Set<String> unavailableMetrics = Set.of();
+
   /** Dependency structure of the Java sources, or {@code null} if there is none to report. */
   private ArchitectureReport architecture;
 
@@ -201,6 +210,9 @@ public final class AnalyzeCommand implements Callable<Integer> {
     }
     Map<String, Double> detailed = calculator.detailedMetrics(path);
     metricStatuses = calculator.lastMetricStatuses();
+    incomplete = calculator.incompleteAnalysis();
+    sourceCoverage = calculator.lastSourceCoverage();
+    unavailableMetrics = calculator.unavailableMetrics();
     architecture = kotlinMode ? null : ArchitectureAnalyzer.analyze(path).orElse(null);
     double score = detailed.getOrDefault("mfcqi_score", 0.0);
 
@@ -347,6 +359,7 @@ public final class AnalyzeCommand implements Callable<Integer> {
     Map<String, Object> analysisResult = new LinkedHashMap<>();
     analysisResult.put("mfcqi_score", score);
     analysisResult.put("metric_scores", metricScores);
+    analysisResult.put("unavailable_metrics", unavailableMetrics);
     QualityGateResult r = new QualityGateEvaluator(config).evaluate(analysisResult);
     if (!silent) {
       System.err.println("Quality gates: " + (r.passed() ? "PASS" : r.failedCount() + " failed"));
@@ -357,7 +370,7 @@ public final class AnalyzeCommand implements Callable<Integer> {
                 + " "
                 + mr.metric()
                 + ": "
-                + String.format(Locale.ROOT, "%.3f", mr.actual())
+                + mr.actualText()
                 + " (threshold "
                 + String.format(Locale.ROOT, "%.3f", mr.threshold())
                 + ")");
@@ -374,16 +387,30 @@ public final class AnalyzeCommand implements Callable<Integer> {
       AnalysisResult llm) {
     switch (fmt) {
       case "json":
-        return renderJson(codebasePath, score, metrics, metricStatuses, architecture, llm);
+        return renderJson(
+            codebasePath, score, metrics, metricStatuses, sourceCoverage, architecture, llm);
       case "html":
-        return renderHtml(codebasePath, score, metrics, llm);
+        return ReportDetails.insertBefore(
+            renderHtml(codebasePath, score, metrics, llm),
+            "    <h2>Metrics</h2>\n",
+            incomplete,
+            line -> "    <div class=\"incomplete\">" + escapeHtml(line) + "</div>\n");
       case "markdown":
-        return renderMarkdown(codebasePath, score, metrics, llm);
+        return ReportDetails.insertBefore(
+            renderMarkdown(codebasePath, score, metrics, llm),
+            "| Metric | Score |",
+            incomplete.isEmpty() ? incomplete : ReportDetails.fenced(incomplete),
+            line -> line + "\n");
       case "sarif":
-        return renderSarif(codebasePath, score, metrics, llm);
+        return renderSarif(
+            score, metrics, ReportDetails.sarifNotifications(sourceCoverage, metricStatuses), llm);
       case "terminal":
       default:
-        return renderTerminal(codebasePath, score, metrics, llm)
+        return ReportDetails.insertBefore(
+                renderTerminal(codebasePath, score, metrics, llm),
+                "\nMetric breakdown:",
+                incomplete,
+                line -> line + "\n")
             + ReportDetails.renderArchitecture(architecture);
     }
   }
@@ -534,7 +561,7 @@ public final class AnalyzeCommand implements Callable<Integer> {
 
   static String renderJson(
       Path codebasePath, double score, Map<String, Double> metrics, AnalysisResult llm) {
-    return renderJson(codebasePath, score, metrics, Map.of(), null, llm);
+    return renderJson(codebasePath, score, metrics, Map.of(), SourceCoverage.NONE, null, llm);
   }
 
   static String renderJson(
@@ -542,6 +569,7 @@ public final class AnalyzeCommand implements Callable<Integer> {
       double score,
       Map<String, Double> metrics,
       Map<String, MetricStatus> statuses,
+      SourceCoverage coverage,
       ArchitectureReport architecture,
       AnalysisResult llm) {
     Map<String, Object> root = new LinkedHashMap<>();
@@ -550,7 +578,7 @@ public final class AnalyzeCommand implements Callable<Integer> {
     Map<String, Double> ms = new LinkedHashMap<>(metrics);
     ms.remove("mfcqi_score");
     root.put("metric_scores", ms);
-    ReportDetails.addTo(root, statuses, architecture);
+    ReportDetails.addTo(root, statuses, coverage, architecture);
     if (llm != null) {
       root.put("recommendations", llm.recommendations());
       root.put("model", llm.modelUsed());
@@ -569,6 +597,14 @@ public final class AnalyzeCommand implements Callable<Integer> {
    */
   static String renderSarif(
       Path codebasePath, double score, Map<String, Double> metrics, AnalysisResult llm) {
+    return renderSarif(score, metrics, List.of(), llm);
+  }
+
+  private static String renderSarif(
+      double score,
+      Map<String, Double> metrics,
+      List<Map<String, Object>> notifications,
+      AnalysisResult llm) {
     Map<String, Double> ms = new LinkedHashMap<>(metrics);
     ms.remove("mfcqi_score");
 
@@ -587,6 +623,10 @@ public final class AnalyzeCommand implements Callable<Integer> {
     Map<String, Object> run = new LinkedHashMap<>();
     run.put("tool", tool);
     run.put("results", buildSarifResults(score, ms, recommendations));
+    Map<String, Object> invocation = new LinkedHashMap<>();
+    invocation.put("executionSuccessful", true);
+    invocation.put("toolExecutionNotifications", notifications);
+    run.put("invocations", List.of(invocation));
 
     Map<String, Object> root = new LinkedHashMap<>();
     root.put("version", "2.1.0");

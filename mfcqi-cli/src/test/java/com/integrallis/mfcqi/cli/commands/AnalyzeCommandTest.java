@@ -82,7 +82,13 @@ class AnalyzeCommandTest {
 
     String json =
         AnalyzeCommand.renderJson(
-            tmp, 0.7, java.util.Map.of("security", 0.9), java.util.Map.of(), report, null);
+            tmp,
+            0.7,
+            java.util.Map.of("security", 0.9),
+            java.util.Map.of(),
+            com.integrallis.mfcqi.core.SourceCoverage.NONE,
+            report,
+            null);
     com.fasterxml.jackson.databind.JsonNode root =
         new com.fasterxml.jackson.databind.ObjectMapper().readTree(json);
     assertThat(root.at("/architecture/modules/cycles").toString()).isEqualTo("[[\"A\",\"B\"]]");

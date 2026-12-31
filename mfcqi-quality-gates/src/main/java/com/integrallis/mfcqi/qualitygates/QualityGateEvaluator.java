@@ -3,9 +3,12 @@ package com.integrallis.mfcqi.qualitygates;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Evaluates an analysis result against a {@link QualityGateConfig}. Direct port of {@code
@@ -16,6 +19,8 @@ import java.util.Objects;
  * <ul>
  *   <li>{@code "mfcqi_score"} — the overall score (double)
  *   <li>{@code "metric_scores"} — a nested {@code Map<String, Double>} of per-metric scores
+ *   <li>{@code "unavailable_metrics"} — optional {@code Collection<String>} of metrics that could
+ *       not be measured. A gate on one of them fails: nothing shows that it meets the threshold.
  * </ul>
  */
 public final class QualityGateEvaluator {
@@ -53,6 +58,12 @@ public final class QualityGateEvaluator {
       metricScores = java.util.Collections.emptyMap();
     }
 
+    Set<String> unavailable = new HashSet<>();
+    Object unavailableObj = analysisResult.get("unavailable_metrics");
+    if (unavailableObj instanceof Collection) {
+      ((Collection<?>) unavailableObj).forEach(name -> unavailable.add(canonicalKey("" + name)));
+    }
+
     // Overall MFCQI score gate.
     boolean overallResult = true;
     if (config.overallGates().containsKey("mfcqi_score")) {
@@ -66,7 +77,8 @@ public final class QualityGateEvaluator {
         continue;
       }
       Double actual = scoreFor(e.getKey(), metricScores);
-      if (actual != null && actual < e.getValue()) {
+      if (unavailable.contains(canonicalKey(e.getKey()))
+          || (actual != null && actual < e.getValue())) {
         overallResult = false;
       }
     }
@@ -75,6 +87,11 @@ public final class QualityGateEvaluator {
     List<QualityGateResult.MetricResult> metricResults = new ArrayList<>();
     for (Map.Entry<String, Double> e : config.metricGates().entrySet()) {
       Double actual = scoreFor(e.getKey(), metricScores);
+      if (unavailable.contains(canonicalKey(e.getKey()))) {
+        metricResults.add(
+            new QualityGateResult.MetricResult(e.getKey(), e.getValue(), Double.NaN, false));
+        continue;
+      }
       if (actual == null) {
         continue;
       }

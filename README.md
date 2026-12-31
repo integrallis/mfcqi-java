@@ -74,11 +74,6 @@ unzip mfcqi-0.2.0.zip
 ./mfcqi-0.2.0/bin/mfcqi analyze .     # bin/mfcqi.bat on Windows
 ```
 
-> Intel-macOS native binary: GraalVM can't cross-compile it and GitHub lacks reliable Intel-mac
-> runners, so it's built on demand by a maintainer on Intel hardware via
-> [`scripts/build-macos-intel.sh`](scripts/build-macos-intel.sh) and attached to the release; once
-> present, Homebrew, `install.sh`, and direct download serve it automatically.
-
 #### Build from source
 
 ```bash
@@ -359,6 +354,18 @@ mfcqi models recommend
 - Falls back to local Ollama models when available
 - Clear messaging about available features
 
+### Incomplete Analyses
+
+A score never silently leaves something out:
+
+- **Files that cannot be parsed** are listed in every report format, with line and reason. JSON has
+  them under `source_files`, SARIF under `toolExecutionNotifications`. The score covers the
+  remaining files; if none can be parsed it is 0.0. Java is parsed at language level 21, without
+  preview features.
+- **Dependency Security** is reported as not measured, and left out of the score, if OSV.dev cannot
+  be reached. A vulnerability found before a lookup failed still counts. A quality gate on a metric
+  that was not measured fails.
+
 ## Security Metric Details
 
 The Security metric evaluates code vulnerability density using industry-standard approaches:
@@ -425,8 +432,7 @@ cp .env.example .env
 ### Releasing & CI
 
 Release automation publishes Maven Central, the cross-platform binaries, Homebrew, and Scoop. The
-Intel macOS build and Homebrew installation are verified on Intel hardware before the prerelease is
-promoted. The full process is documented in **[RELEASING.md](RELEASING.md)**.
+Homebrew installation is verified on Intel macOS before the prerelease is promoted. The full process is documented in **[RELEASING.md](RELEASING.md)**.
 
 ## Expected Score Ranges
 
