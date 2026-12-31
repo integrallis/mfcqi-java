@@ -2,6 +2,7 @@ package com.integrallis.mfcqi.cli.commands;
 
 import com.integrallis.mfcqi.badge.BadgeGenerator;
 import com.integrallis.mfcqi.badge.BadgeStyle;
+import com.integrallis.mfcqi.core.MFCQICalculator;
 import com.integrallis.mfcqi.engine.MFCQIDefaults;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -43,7 +44,10 @@ public final class BadgeCommand implements Callable<Integer> {
 
   @Override
   public Integer call() {
-    double score = MFCQIDefaults.calculatorFor(path).calculate(path);
+    MFCQICalculator calculator = MFCQIDefaults.calculatorFor(path);
+    double score = calculator.calculate(path);
+    // Not on stdout, which carries the badge itself.
+    calculator.incompleteAnalysis().forEach(System.err::println);
     BadgeStyle style = parseStyle(styleName);
     String artifact;
     switch (format.toLowerCase(Locale.ROOT)) {

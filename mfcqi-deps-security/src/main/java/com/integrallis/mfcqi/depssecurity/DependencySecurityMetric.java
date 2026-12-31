@@ -4,8 +4,15 @@ import com.integrallis.mfcqi.core.Metric;
 import com.integrallis.mfcqi.core.MetricUnavailableException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Dependency Security metric — counts CVE-impacted dependencies, weighted, then exponentially
@@ -17,8 +24,8 @@ import java.util.Objects;
  * {@code exp(-count/5.0)}. Java equivalence:
  *
  * <ul>
- *   <li>Dependency discovery: Maven {@code pom.xml} + Gradle {@code build.gradle(.kts)} via {@link
- *       DependencyExtractor} (analog of Python's glob-based file collection)
+ *   <li>Dependency discovery: Maven {@code pom.xml} + Gradle scripts and version catalogs via
+ *       {@link DependencyExtractor}. A dependency several modules declare counts once
  *   <li>Vulnerability lookup: pluggable {@link VulnerabilityScanner}; defaults to {@link
  *       OsvVulnerabilityScanner} so the metric actually scans dependencies via the public OSV.dev
  *       API (no API key required), matching the behavior of the Python source's {@code pip-audit}
@@ -38,6 +45,10 @@ public final class DependencySecurityMetric extends Metric<Double> {
   static final double DECAY_THRESHOLD = 5.0;
 
   private static final int MAX_CONSECUTIVE_FAILURES = 3;
+
+  private static final int MAX_CONCURRENT_LOOKUPS = 8;
+
+  private static final int MAX_LISTED = 3;
 
   private final VulnerabilityScanner scanner;
   private volatile List<String> warnings = List.of();
@@ -75,31 +86,90 @@ public final class DependencySecurityMetric extends Metric<Double> {
   @Override
   public Double extract(Path codebase) {
     warnings = List.of();
-    List<Dependency> deps = DependencyExtractor.extractAll(codebase);
+    DeclaredDependencies declared = DependencyExtractor.extract(codebase);
+    List<Dependency> deps = declared.resolved();
+    List<String> unresolved = declared.unresolved();
+    if (deps.isEmpty() && !unresolved.isEmpty()) {
+      throw new MetricUnavailableException(
+          "no dependency has a known version: " + some(unresolved));
+    }
     if (deps.isEmpty()) {
       // Mirrors Python: `if not dependency_files: return 0.0`. No deps to scan = no risk surface.
       return 0.0;
     }
-    double weighted = 0.0;
-    int consecutiveFailures = 0;
     List<String> failures = new ArrayList<>();
-    for (Dependency d : deps) {
-      try {
-        weighted += scanner.scan(d).size() * VULN_WEIGHT;
-        consecutiveFailures = 0;
-      } catch (VulnerabilityScanException e) {
-        failures.add(d + ": " + e.getMessage());
-        if (++consecutiveFailures == MAX_CONSECUTIVE_FAILURES) {
-          break; // The service is down; do not wait for a timeout per dependency.
-        }
-      }
+    double weighted = VULN_WEIGHT * countVulnerabilities(deps, failures);
+    List<String> problems = new ArrayList<>();
+    if (!failures.isEmpty()) {
+      problems.add("dependency scan failed for " + some(failures));
     }
-    warnings = List.copyOf(failures);
+    if (!unresolved.isEmpty()) {
+      problems.add("not checked because the version is unknown: " + some(unresolved));
+    }
+    warnings = List.copyOf(problems);
     if (weighted == 0.0 && !failures.isEmpty()) {
       // An unfinished scan is no evidence that the dependencies are safe.
       throw new MetricUnavailableException("dependency scan failed; " + failures.get(0));
     }
     return weighted;
+  }
+
+  /** Looks the dependencies up concurrently; a scan is mostly waiting for the network. */
+  private int countVulnerabilities(List<Dependency> dependencies, List<String> failures) {
+    AtomicInteger consecutiveFailures = new AtomicInteger();
+    ExecutorService executor =
+        Executors.newFixedThreadPool(
+            Math.min(MAX_CONCURRENT_LOOKUPS, dependencies.size()),
+            task -> {
+              Thread thread = new Thread(task, "mfcqi-dependency-scan");
+              thread.setDaemon(true);
+              return thread;
+            });
+    try {
+      Map<Dependency, Future<Integer>> lookups = new LinkedHashMap<>();
+      for (Dependency dependency : dependencies) {
+        lookups.put(dependency, executor.submit(() -> lookUp(dependency, consecutiveFailures)));
+      }
+      int count = 0;
+      for (Map.Entry<Dependency, Future<Integer>> lookup : lookups.entrySet()) {
+        try {
+          count += lookup.getValue().get();
+        } catch (ExecutionException e) {
+          if (!(e.getCause() instanceof VulnerabilityScanException)) {
+            throw new IllegalStateException("Dependency scan crashed", e.getCause());
+          }
+          failures.add(lookup.getKey() + ": " + e.getCause().getMessage());
+        }
+      }
+      return count;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new MetricUnavailableException("dependency scan was interrupted");
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  private int lookUp(Dependency dependency, AtomicInteger consecutiveFailures) {
+    if (consecutiveFailures.get() >= MAX_CONSECUTIVE_FAILURES) {
+      // The service is down; do not wait for a timeout per dependency.
+      throw new VulnerabilityScanException("skipped after repeated failures", null);
+    }
+    try {
+      int count = scanner.scan(dependency).size();
+      consecutiveFailures.set(0);
+      return count;
+    } catch (VulnerabilityScanException e) {
+      consecutiveFailures.incrementAndGet();
+      throw e;
+    }
+  }
+
+  private static String some(List<String> items) {
+    String shown = String.join(", ", items.subList(0, Math.min(MAX_LISTED, items.size())));
+    return items.size() > MAX_LISTED
+        ? shown + " (+" + (items.size() - MAX_LISTED) + " more)"
+        : shown;
   }
 
   @Override

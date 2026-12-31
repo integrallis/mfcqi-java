@@ -59,7 +59,7 @@ dependencies {
     // Generates GraalVM reflection/resource config for the Picocli commands at compile time.
     "annotationProcessor"("info.picocli:picocli-codegen:4.7.6")
     // Jackson for JSON / SARIF rendering.
-    "implementation"("com.fasterxml.jackson.core:jackson-databind:2.18.2")
+    "implementation"("com.fasterxml.jackson.core:jackson-databind:2.18.13")
     // JavaParser — ToolOutputCollector walks ASTs to find complexity hotspots for the LLM prompt.
     "implementation"("com.github.javaparser:javaparser-core:3.26.4")
 }

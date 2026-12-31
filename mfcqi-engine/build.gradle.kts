@@ -11,5 +11,5 @@ dependencies {
     "api"(project(":mfcqi-security"))
     "api"(project(":mfcqi-deps-security"))
 
-    "testImplementation"("com.fasterxml.jackson.core:jackson-databind:2.18.2")
+    "testImplementation"("com.fasterxml.jackson.core:jackson-databind:2.18.13")
 }

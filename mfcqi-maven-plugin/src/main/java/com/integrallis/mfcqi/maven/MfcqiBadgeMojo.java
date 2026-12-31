@@ -1,6 +1,7 @@
 package com.integrallis.mfcqi.maven;
 
 import com.integrallis.mfcqi.badge.BadgeGenerator;
+import com.integrallis.mfcqi.core.MFCQICalculator;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -40,9 +41,10 @@ public class MfcqiBadgeMojo extends AbstractMojo {
   @Override
   public void execute() throws MojoExecutionException {
     Path path = source.toPath();
-    double score =
-        MavenCalculators.build(path, Math.max(1, parallelism), bytecodeSecurity, project)
-            .calculate(path);
+    MFCQICalculator calculator =
+        MavenCalculators.build(path, Math.max(1, parallelism), bytecodeSecurity, project);
+    double score = calculator.calculate(path);
+    calculator.incompleteAnalysis().forEach(line -> getLog().warn(line));
     Path out = badgeFile.toPath();
     try {
       if (out.getParent() != null) {
