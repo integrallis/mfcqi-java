@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
 **Dependency Security drops for many projects**: most Gradle builds were hardly scanned before.
-Review quality gates and `--min-score` when upgrading.
+**A quality gate on it now fails if the scan cannot run**, for example in offline CI. Review quality
+gates and `--min-score` when upgrading. Released together with the Python edition 0.0.8.
 
 ### Added
 - Reports list source files that could not be parsed, with line and reason, instead of silently
