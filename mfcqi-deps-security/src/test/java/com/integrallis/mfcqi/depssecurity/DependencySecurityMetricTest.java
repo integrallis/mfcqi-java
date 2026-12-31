@@ -148,16 +148,20 @@ class DependencySecurityMetricTest {
 
   @Test
   void stopsAskingAServiceThatIsDown(@TempDir Path tmp) throws Exception {
-    writePom(tmp, "down1", "down2", "down3", "down4", "down5");
-    int[] calls = {0};
+    String[] down = new String[60];
+    java.util.Arrays.setAll(down, i -> "down" + i);
+    writePom(tmp, down);
+    java.util.concurrent.atomic.AtomicInteger calls =
+        new java.util.concurrent.atomic.AtomicInteger();
     DependencySecurityMetric metric =
         new DependencySecurityMetric(
             dependency -> {
-              calls[0]++;
+              calls.incrementAndGet();
               return scripted(dependency);
             });
     assertThatThrownBy(() -> metric.extract(tmp)).isInstanceOf(MetricUnavailableException.class);
-    assertThat(calls[0]).isEqualTo(3);
+    // Three failures, plus the lookups already running on other threads.
+    assertThat(calls.get()).isBetween(3, 10);
   }
 
   @Test
@@ -166,5 +170,30 @@ class DependencySecurityMetricTest {
     writePom(tmp.resolve("target/classes"), "bad");
     assertThat(new DependencySecurityMetric(DependencySecurityMetricTest::scripted).extract(tmp))
         .isZero();
+  }
+
+  @Test
+  void unknownVersionsAreReportedInsteadOfPassingAsSafe(@TempDir Path tmp) throws Exception {
+    Files.writeString(
+        tmp.resolve("build.gradle"),
+        "dependencies { api 'g:a'\n api 'g:b'\n api 'g:c'\n api 'g:d' }");
+    DependencySecurityMetric metric =
+        new DependencySecurityMetric(DependencySecurityMetricTest::scripted);
+    assertThatThrownBy(() -> metric.extract(tmp))
+        .isInstanceOf(MetricUnavailableException.class)
+        .hasMessage("no dependency has a known version: g:a, g:b, g:c (+1 more)");
+
+    writePom(tmp, "clean");
+    assertThat(metric.extract(tmp)).isZero();
+    assertThat(metric.warnings())
+        .containsExactly("not checked because the version is unknown: g:a, g:b, g:c (+1 more)");
+  }
+
+  @Test
+  void aDependencyOfSeveralModulesCountsOnce(@TempDir Path tmp) throws Exception {
+    writePom(tmp.resolve("one"), "bad");
+    writePom(tmp.resolve("two"), "bad");
+    assertThat(new DependencySecurityMetric(DependencySecurityMetricTest::scripted).extract(tmp))
+        .isEqualTo(2.0);
   }
 }

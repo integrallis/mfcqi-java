@@ -446,7 +446,8 @@ class MFCQICalculatorTest {
     assertThat(calculator.lastMetricStatuses().get("measured").warnings())
         .containsExactly("half scanned");
     assertThat(calculator.incompleteAnalysis())
-        .containsExactly(
+        .containsExactlyInAnyOrder(
+            "Incomplete: measured: half scanned",
             "Incomplete: remote was not measured and is not in the score: service unreachable");
   }
 
@@ -458,7 +459,7 @@ class MFCQICalculatorTest {
     MFCQICalculator calculator = measuredAndUnavailable();
     assertThat(calculator.calculate(tmp)).isZero();
     assertThat(calculator.incompleteAnalysis())
-        .hasSize(8)
+        .hasSize(9)
         .startsWith("Incomplete: 7 of 7 files could not be parsed and are not in the score")
         .contains("  (+2 more)");
 

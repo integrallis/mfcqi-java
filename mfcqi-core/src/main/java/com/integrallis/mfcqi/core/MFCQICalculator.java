@@ -164,6 +164,7 @@ public final class MFCQICalculator {
                     + " was not measured and is not in the score: "
                     + status.error());
           }
+          status.warnings().forEach(warning -> lines.add("Incomplete: " + name + ": " + warning));
         });
     return lines;
   }

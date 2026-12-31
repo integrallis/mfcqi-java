@@ -81,6 +81,7 @@ final class ReportDetails {
           if (status.isUnavailable()) {
             out.add(notification(name + " was not measured: " + status.error()));
           }
+          status.warnings().forEach(warning -> out.add(notification(name + ": " + warning)));
         });
     return out;
   }

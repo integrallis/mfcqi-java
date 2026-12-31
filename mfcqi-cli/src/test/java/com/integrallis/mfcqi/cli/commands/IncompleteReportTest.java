@@ -47,7 +47,7 @@ class IncompleteReportTest {
   @Test
   void completeAnalysisHasNoWarning() throws Exception {
     Files.delete(tmp.resolve("Not Good.java"));
-    assertThat(report("terminal")).doesNotContain("Incomplete");
+    assertThat(report("terminal")).doesNotContain("Incomplete: ");
     assertThat(report("markdown")).doesNotContain("```");
   }
 
@@ -64,5 +64,26 @@ class IncompleteReportTest {
             .at("/runs/0/invocations/0/toolExecutionNotifications/0/locations/0/physicalLocation");
     assertThat(location.at("/artifactLocation/uri").asText()).isEqualTo("Not%20Good.java");
     assertThat(location.at("/region/startLine").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void badgeWarnsOnStderrOnly() {
+    java.io.PrintStream out = System.out;
+    java.io.PrintStream err = System.err;
+    java.io.ByteArrayOutputStream badge = new java.io.ByteArrayOutputStream();
+    java.io.ByteArrayOutputStream warning = new java.io.ByteArrayOutputStream();
+    System.setOut(new java.io.PrintStream(badge, true, java.nio.charset.StandardCharsets.UTF_8));
+    System.setErr(new java.io.PrintStream(warning, true, java.nio.charset.StandardCharsets.UTF_8));
+    try {
+      new CommandLine(new Main()).execute("badge", tmp.toString());
+    } finally {
+      System.setOut(out);
+      System.setErr(err);
+    }
+    assertThat(badge.toString(java.nio.charset.StandardCharsets.UTF_8))
+        .contains("https://img.shields.io/")
+        .doesNotContain("Incomplete: ");
+    assertThat(warning.toString(java.nio.charset.StandardCharsets.UTF_8))
+        .contains("Incomplete: 1 of 2 files could not be parsed");
   }
 }

@@ -156,7 +156,7 @@ configure(subprojects) {
         "implementation"("org.slf4j:slf4j-api:2.0.16")
 
         "testImplementation"("org.junit.jupiter:junit-jupiter:5.11.4")
-        "testImplementation"("org.assertj:assertj-core:3.27.2")
+        "testImplementation"("org.assertj:assertj-core:3.27.7")
         "testImplementation"("org.mockito:mockito-core:5.15.2")
         "testImplementation"("org.mockito:mockito-junit-jupiter:5.15.2")
         "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")

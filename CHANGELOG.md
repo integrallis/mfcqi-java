@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Dependency Security drops for many projects**: most Gradle builds were hardly scanned before.
+Review quality gates and `--min-score` when upgrading.
+
 ### Added
 - Reports list source files that could not be parsed, with line and reason, instead of silently
   leaving them out of the score. JSON has `source_files`; SARIF has tool notifications.
@@ -23,6 +26,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Dependency Security ignores `pom.xml` and Gradle files in build output.
+- Dependency Security resolves versions from Gradle version catalogs, variables and
+  `gradle.properties`, and from Maven properties, parent POMs and `dependencyManagement`. It also
+  reads quoted, custom and map-style Gradle configurations and all `*.gradle(.kts)` scripts. All of
+  these were ignored, so such projects got a perfect score without a scan.
+- Dependencies whose version is unknown, for example managed by an external BOM, are listed instead
+  of passing as safe. If no version is known, the metric is `unavailable`.
+- A dependency declared in several modules counts once.
+- The `badge` command and tasks warn about incomplete analyses.
+
+### Security
+- Jackson is upgraded to 2.18.13 and Pebble to 3.2.4, which fixes 14 published vulnerabilities.
 
 ## [0.8.0] - 2026-12-31
 

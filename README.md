@@ -254,7 +254,9 @@ Java is an object-oriented language by construction, so every metric below appli
 #### Security
 
 - **Security (SAST)**: Vulnerability density via SpotBugs + FindSecBugs with CVSS scoring and CWE mapping
-- **Dependency Security (SCA)**: Maven/Gradle dependencies scanned for known CVEs via the OSV.dev API
+- **Dependency Security (SCA)**: Maven/Gradle dependencies scanned for known CVEs via the OSV.dev API.
+  Reads build files, version catalogs and variables without running the build, so transitive
+  dependencies are not included and versions from external BOMs are reported as unknown
 - **Secrets Exposure**: Hardcoded credentials detected via a curated regex catalog and Shannon-entropy scoring
 
 #### Architecture (Informational)

@@ -1,6 +1,7 @@
 package com.integrallis.mfcqi.gradle;
 
 import com.integrallis.mfcqi.badge.BadgeGenerator;
+import com.integrallis.mfcqi.core.MFCQICalculator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -43,14 +44,15 @@ public abstract class MfcqiBadgeTask extends DefaultTask {
   @TaskAction
   public void run() {
     Path path = getSource().get().getAsFile().toPath();
-    double score =
+    MFCQICalculator calculator =
         MfcqiCalculators.build(
-                path,
-                getParallelism().get(),
-                getBytecodeSecurity().getOrElse(true),
-                getClassDirs(),
-                getAnalysisClasspath())
-            .calculate(path);
+            path,
+            getParallelism().get(),
+            getBytecodeSecurity().getOrElse(true),
+            getClassDirs(),
+            getAnalysisClasspath());
+    double score = calculator.calculate(path);
+    calculator.incompleteAnalysis().forEach(line -> getLogger().warn(line));
     Path out = getBadgeFile().get().getAsFile().toPath();
     try {
       if (out.getParent() != null) {
