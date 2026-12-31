@@ -434,7 +434,7 @@ cp .env.example .env
 ### Releasing & CI
 
 Release automation publishes Maven Central, the cross-platform binaries, Homebrew, and Scoop. The
-Homebrew installation is verified on Intel macOS before the prerelease is promoted. The full process is documented in **[RELEASING.md](RELEASING.md)**.
+Homebrew installation is verified on macOS before the prerelease is promoted; the Intel macOS binary is built on a best-effort basis. The full process is documented in **[RELEASING.md](RELEASING.md)**.
 
 ## Expected Score Ranges
 

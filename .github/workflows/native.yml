@@ -5,8 +5,12 @@ name: Native Binaries
 #   ubuntu-latest -> linux x86_64   |   macos-15-intel -> macOS x86_64 (Intel)
 #   macos-15      -> macOS aarch64  |   windows-latest -> windows x86_64
 #
-# After the packages are published, the Homebrew install is verified on Intel macOS and the
+# After the packages are published, the Homebrew install is verified on Apple Silicon macOS and the
 # prerelease is promoted to a final release.
+#
+# Intel macOS is best effort (issue #5): its build may fail without blocking the other platforms,
+# the Homebrew formula includes it only when the binary exists, and its Homebrew check never blocks
+# the release.
 #
 # Triggered automatically after a release is published, and manually for a given tag (the release
 # workflow also dispatches it). Each job uploads e.g. `mfcqi-linux-x86_64` to the release.
@@ -32,6 +36,8 @@ jobs:
   native:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
+    # An optional platform may fail without failing the workflow or skipping publish-packages.
+    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,9 +45,9 @@ jobs:
           - { os: ubuntu-latest, label: linux-x86_64, ext: "" }
           - { os: macos-15, label: macos-aarch64, ext: "" }
           - { os: windows-latest, label: windows-x86_64, ext: ".exe" }
-          # GitHub's last Intel image. Once it is retired, drop this entry and the promote job, and
-          # use scripts/build-macos-intel.sh on Intel hardware instead.
-          - { os: macos-15-intel, label: macos-x86_64, ext: "" }
+          # GitHub's last Intel image, built on a best-effort basis. Once it is retired, drop this
+          # entry and the verify-intel job (issue #5).
+          - { os: macos-15-intel, label: macos-x86_64, ext: "", optional: true }
     steps:
       - name: Resolve tag
         id: tag
@@ -97,6 +103,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ready: ${{ steps.ctx.outputs.ready }}
+      mac_intel: ${{ steps.assets.outputs.mac_intel }}
       tag: ${{ steps.ctx.outputs.tag }}
       version: ${{ steps.ctx.outputs.version }}
     steps:
@@ -120,6 +127,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Download release binaries and compute checksums
+        id: assets
         if: steps.ctx.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -127,15 +135,24 @@ jobs:
         run: |
           gh release download "$TAG" --repo "${{ github.repository }}" --dir dist \
             --pattern 'mfcqi-linux-x86_64' \
-            --pattern 'mfcqi-macos-aarch64' --pattern 'mfcqi-macos-x86_64' \
+            --pattern 'mfcqi-macos-aarch64' \
             --pattern 'mfcqi-windows-x86_64.exe'
+          # The Intel macOS binary is optional: it is missing when its build failed.
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir dist \
+            --pattern 'mfcqi-macos-x86_64' || true
           cd dist
           {
             echo "SHA_LINUX_X64=$(sha256sum mfcqi-linux-x86_64 | cut -d' ' -f1)"
             echo "SHA_MAC_ARM=$(sha256sum mfcqi-macos-aarch64 | cut -d' ' -f1)"
-            echo "SHA_MAC_X64=$(sha256sum mfcqi-macos-x86_64 | cut -d' ' -f1)"
             echo "SHA_WIN_X64=$(sha256sum mfcqi-windows-x86_64.exe | cut -d' ' -f1)"
           } >> "$GITHUB_ENV"
+          if [ -f mfcqi-macos-x86_64 ]; then
+            echo "SHA_MAC_X64=$(sha256sum mfcqi-macos-x86_64 | cut -d' ' -f1)" >> "$GITHUB_ENV"
+            echo "mac_intel=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mac_intel=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::No mfcqi-macos-x86_64 on $TAG — publishing the Homebrew formula without Intel macOS. Run scripts/build-macos-intel.sh $TAG on an Intel Mac to add it."
+          fi
 
       - name: Publish Homebrew formula
         if: steps.ctx.outputs.ready == 'true'
@@ -144,7 +161,14 @@ jobs:
           VERSION: ${{ steps.ctx.outputs.version }}
           BASE: https://github.com/${{ github.repository }}/releases/download/${{ steps.ctx.outputs.tag }}
         run: |
-          vars='${VERSION} ${BASE} ${SHA_LINUX_X64} ${SHA_MAC_ARM} ${SHA_MAC_X64}'
+          # scripts/build-macos-intel.sh matches both forms of this block; keep them in sync.
+          if [ -n "${SHA_MAC_X64:-}" ]; then
+            MAC_INTEL_BLOCK="$(printf '    on_intel do\n      url "%s/mfcqi-macos-x86_64"\n      sha256 "%s"\n    end' "$BASE" "$SHA_MAC_X64")"
+          else
+            MAC_INTEL_BLOCK='    # Intel macOS: no native binary is published; use the JVM distribution or build from source.'
+          fi
+          export MAC_INTEL_BLOCK
+          vars='${VERSION} ${BASE} ${SHA_LINUX_X64} ${SHA_MAC_ARM} ${MAC_INTEL_BLOCK}'
           git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/integrallis/homebrew-tap.git" tap
           mkdir -p tap/Formula
           envsubst "$vars" < packaging/mfcqi.rb > tap/Formula/mfcqi.rb
@@ -171,12 +195,13 @@ jobs:
           git add bucket/mfcqi.json
           git commit -m "mfcqi ${VERSION}" && git push || echo "no manifest change"
 
-  # The release stays a prerelease unless the published formula installs and works on Intel macOS.
+  # The release stays a prerelease unless the published formula installs and works on Apple Silicon
+  # macOS.
   promote:
-    name: Verify Homebrew (Intel) + promote release
+    name: Verify Homebrew + promote release
     needs: publish-packages
     if: needs.publish-packages.outputs.ready == 'true'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     env:
       TAG: ${{ needs.publish-packages.outputs.tag }}
       VERSION: ${{ needs.publish-packages.outputs.version }}
@@ -191,7 +216,7 @@ jobs:
           brew install integrallis/tap/mfcqi
           brew test integrallis/tap/mfcqi
           BIN="$(brew --prefix mfcqi)/bin/mfcqi"
-          file "$BIN" | grep -F "x86_64"
+          file "$BIN" | grep -F "arm64"
           "$BIN" --version | grep -F "mfcqi-java $VERSION"
           echo "MFCQI_BIN=$BIN" >> "$GITHUB_ENV"
 
@@ -213,3 +238,34 @@ jobs:
           else
             echo "$TAG is already final."
           fi
+
+  # Best-effort check of the Intel macOS formula. It runs only when the Intel binary was published
+  # and never blocks the release; a failure here is the signal that Homebrew broke on Intel.
+  verify-intel:
+    name: Verify Homebrew (Intel, best effort)
+    needs: publish-packages
+    if: needs.publish-packages.outputs.ready == 'true' && needs.publish-packages.outputs.mac_intel == 'true'
+    runs-on: macos-15-intel
+    continue-on-error: true
+    env:
+      VERSION: ${{ needs.publish-packages.outputs.version }}
+    steps:
+      - name: Checkout (for the smoke test)
+        uses: actions/checkout@v4
+
+      - name: Install from Homebrew
+        shell: bash
+        run: |
+          brew update
+          brew install integrallis/tap/mfcqi
+          brew test integrallis/tap/mfcqi
+          BIN="$(brew --prefix mfcqi)/bin/mfcqi"
+          file "$BIN" | grep -F "x86_64"
+          "$BIN" --version | grep -F "mfcqi-java $VERSION"
+          echo "MFCQI_BIN=$BIN" >> "$GITHUB_ENV"
+
+      - name: Smoke-test on real repositories
+        shell: bash
+        env:
+          MFCQI_PARALLELISM: "4"
+        run: scripts/smoke-real-repos.sh

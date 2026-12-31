@@ -19,7 +19,7 @@ Release (dry_run off)
   → gh release create           → GitHub prerelease + JVM zip/tar (mfcqi-<version>.zip/.tar)
   → dispatch native.yml         → linux-x64 / macos-arm64 / macos-x64 / windows-x64 binaries → attached
        → publish-packages       → Homebrew tap + Scoop bucket bumped to the new version
-       → promote                → Homebrew install + smoke test on Intel macOS → final release
+       → promote                → Homebrew install + smoke test on macOS (Apple Silicon) → final release
 ```
 
 The version flows automatically into Maven coordinates, `--version`, the SARIF report, the JVM
@@ -27,7 +27,7 @@ dist filenames, the native-binary release assets, the auto-created `v<version>` 
 Homebrew/Scoop manifests.
 
 The release stays a prerelease until the `promote` job of `native.yml` has installed it from Homebrew
-on Intel macOS and passed the real-repository smoke suite. There is no manual step.
+on Apple Silicon macOS and passed the real-repository smoke suite. There is no manual step.
 
 ## What gets published where
 
@@ -122,11 +122,24 @@ MFCQI_PARALLELISM=4 scripts/smoke-real-repos.sh
 GraalVM native-image **cannot cross-compile**, so each binary is built on its own platform. CI
 covers linux-x64 (ubuntu), macos-arm64 (macos-15), macos-x64 (macos-15-intel), and windows-x64.
 
-`macos-15-intel` is expected to be GitHub's last Intel image, supported until about August 2027. If
-it is unavailable, remove it and the `promote` job from `native.yml`, and after that workflow run
-[`scripts/build-macos-intel.sh v<version>`](scripts/build-macos-intel.sh) on an Intel Mac. The script
-builds and uploads the binary, updates the Homebrew tap, verifies the installation, and promotes the
-release. It expects the formula to have an Intel block or the placeholder comment it replaces.
+#### Intel macOS is best effort
+
+The Intel macOS binary is built on a best-effort basis until GitHub retires `macos-15-intel`, its
+last Intel image (expected around August 2027); after that it will be dropped
+([#5](https://github.com/integrallis/mfcqi-java/issues/5)). A release does not depend on it:
+
+- If the `macos-x86_64` build fails, the other binaries, Homebrew and Scoop are still published and
+  the release is still promoted. The workflow run stays green and `publish-packages` logs a warning.
+- The Homebrew formula then has a placeholder comment instead of the macOS Intel block. Until the
+  binary is added, **`brew install` and `brew upgrade` fail on Intel Macs for that version**, and
+  `install.sh` points Intel users to the JVM distribution.
+- The `verify-intel` job installs the formula from Homebrew on Intel macOS when the binary exists.
+  It never blocks the release; a failure there means Homebrew or the binary broke on Intel.
+
+To add a missing Intel binary to a release, run
+[`scripts/build-macos-intel.sh v<version>`](scripts/build-macos-intel.sh) on an Intel Mac after the
+workflow has finished. The script builds and uploads the binary, replaces the placeholder (or the
+existing Intel block) in the Homebrew tap, and verifies the installation.
 
 ### Regenerating the native-image config
 
