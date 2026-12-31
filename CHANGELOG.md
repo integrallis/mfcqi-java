@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Hiding nothing scores 0.7 instead of 0.0, and 8% private methods is enough for 1.0.
 - RFC is the average over all classes, weighted by each class's size, instead of the largest class
   alone. One large class no longer sets the score, and tiny classes cannot hide a god class.
+- Kotlin Halstead counts the same constructs as Java and Python instead of every token, and Kotlin
+  Maintainability Index uses logical lines and excludes KDoc. Both now use the shared curves without
+  a x5 correction, so Kotlin scores change.
 - Scores change to agree with the Python edition on equivalent code: Halstead counts the same
   constructs as radon (replacing the x5 correction), Maintainability Index uses logical lines and
   excludes Javadoc, duplication ignores punctuation-only lines, LCOM follows helper calls, CBO

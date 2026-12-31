@@ -12,19 +12,33 @@ import net.sourceforge.pmd.lang.document.TextDocument
 import net.sourceforge.pmd.lang.document.TextFile
 import net.sourceforge.pmd.lang.kotlin.KotlinLanguageModule
 
-internal data class KotlinNodeFact(
+internal class KotlinNodeFact(
   val type: String,
   val text: String,
   val start: Int,
   val end: Int,
   val beginLine: Int,
-)
+  val children: List<KotlinNodeFact>,
+) {
+  fun isNewline(): Boolean = type == "T-NL"
+
+  /** The first descendant that is a leaf or has several children; the grammar nests deeply. */
+  fun unwrap(): KotlinNodeFact {
+    var node = this
+    while (true) node =
+      node.children.filterNot(KotlinNodeFact::isNewline).singleOrNull() ?: return node
+  }
+}
 
 internal data class KotlinFileAnalysis(
   val path: Path,
   val source: String,
   val nodes: List<KotlinNodeFact>,
 ) {
+  /** The file node: facts are listed in source order, parents first. */
+  val root: KotlinNodeFact
+    get() = nodes.first()
+
   fun nodes(type: String): List<KotlinNodeFact> = nodes.filter { it.type == type }
 
   fun within(container: KotlinNodeFact, type: String): List<KotlinNodeFact> =
@@ -63,10 +77,13 @@ internal object PmdKotlinAnalysis {
   private fun fingerprint(files: List<Path>): Long =
     files.fold(1L) { hash, file ->
       runCatching {
-          31L * hash +
-            file.toAbsolutePath().normalize().hashCode() +
-            Files.size(file) +
-            Files.getLastModifiedTime(file).toMillis()
+          // Mixed separately: a plain sum lets a size change cancel out a time change.
+          listOf(
+              file.toAbsolutePath().normalize().hashCode().toLong(),
+              Files.size(file),
+              Files.getLastModifiedTime(file).toMillis(),
+            )
+            .fold(hash) { acc, part -> 31L * acc + part }
         }
         .getOrDefault(31L * hash + file.hashCode())
     }
@@ -93,22 +110,26 @@ internal object PmdKotlinAnalysis {
   private fun flatten(root: Node, source: String): List<KotlinNodeFact> {
     val facts = ArrayList<KotlinNodeFact>()
 
-    fun visit(node: Node) {
-      runCatching {
-          val region = node.textRegion
-          val start = region.startOffset.coerceIn(0, source.length)
-          val end = region.endOffset.coerceIn(start, source.length)
-          KotlinNodeFact(
-            type = node.getXPathNodeName(),
-            text = source.substring(start, end),
-            start = start,
-            end = end,
-            beginLine = node.beginLine,
-          )
-        }
-        .getOrNull()
-        ?.let(facts::add)
-      repeat(node.numChildren) { visit(node.getChild(it)) }
+    // PMD gives some empty nodes a negative length, which throws when assertions are enabled.
+    // They hold no source, so they are dropped.
+    fun visit(node: Node): KotlinNodeFact? {
+      val region =
+        runCatching { node.textRegion }.getOrNull()?.takeIf { it.length >= 0 } ?: return null
+      val start = region.startOffset.coerceIn(0, source.length)
+      val end = region.endOffset.coerceIn(start, source.length)
+      val children = ArrayList<KotlinNodeFact>(node.numChildren)
+      val fact =
+        KotlinNodeFact(
+          type = node.getXPathNodeName(),
+          text = source.substring(start, end),
+          start = start,
+          end = end,
+          beginLine = node.beginLine,
+          children = children,
+        )
+      facts += fact
+      repeat(node.numChildren) { visit(node.getChild(it))?.let(children::add) }
+      return fact
     }
 
     visit(root)

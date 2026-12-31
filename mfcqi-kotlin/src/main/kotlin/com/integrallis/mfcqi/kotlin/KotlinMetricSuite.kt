@@ -3,6 +3,8 @@ package com.integrallis.mfcqi.kotlin
 import com.integrallis.mfcqi.core.Metric
 import com.integrallis.mfcqi.kotlin.internal.KotlinAnalysis
 import com.integrallis.mfcqi.kotlin.internal.KotlinFileAnalysis
+import com.integrallis.mfcqi.kotlin.internal.KotlinHalstead
+import com.integrallis.mfcqi.kotlin.internal.KotlinLines
 import com.integrallis.mfcqi.kotlin.internal.KotlinNodeFact
 import com.integrallis.mfcqi.kotlin.internal.KotlinSourceFiles
 import com.integrallis.mfcqi.kotlin.internal.PmdKotlinAnalysis
@@ -10,7 +12,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.math.exp
 import kotlin.math.ln
-import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -71,13 +72,13 @@ internal class KotlinCognitiveComplexity : KotlinDoubleMetric("Cognitive Complex
 
 internal class KotlinHalsteadVolume : KotlinDoubleMetric("Halstead Volume", 0.65) {
   override fun extract(codebase: Path): Double =
-    analysis(codebase).files.map(::halsteadVolume).filter { it > 0.0 }.averageOrZero()
+    analysis(codebase).files.map(KotlinHalstead::volume).averageOrZero()
 
   override fun normalize(value: Double?): Double {
     val v = value ?: return 1.0
     if (v <= 0.0) return 1.0
-    if (v >= 25_000.0) return 0.0
-    return (1.0 - tanh(v / 12_500.0)).coerceIn(0.0, 1.0)
+    if (v >= 5_000.0) return 0.0
+    return (1.0 - tanh(v / 2_500.0)).coerceIn(0.0, 1.0)
   }
 }
 
@@ -85,11 +86,14 @@ internal class KotlinMaintainabilityIndex : KotlinDoubleMetric("Maintainability 
   override fun extract(codebase: Path): Double {
     val values =
       analysis(codebase).files.map { file ->
-        val sloc = sourceLines(file.source)
-        val volume = halsteadVolume(file) / 5.0
-        val complexity = totalComplexity(file)
-        val comments = commentLines(file.source)
-        mi(volume, complexity, sloc, if (sloc == 0) 0.0 else comments * 100.0 / sloc)
+        val code = KotlinLines.code(file)
+        val commentsPct = if (code == 0) 0.0 else KotlinLines.comments(file) * 100.0 / code
+        mi(
+          KotlinHalstead.volume(file),
+          totalComplexity(file),
+          KotlinLines.logical(file),
+          commentsPct
+        )
       }
     return if (values.isEmpty()) 100.0 else values.average()
   }
@@ -362,24 +366,6 @@ private fun isDecision(node: KotlinNodeFact): Boolean =
     else -> node.type.startsWith("T-") && (node.text == "&&" || node.text == "||")
   }
 
-private fun halsteadVolume(file: KotlinFileAnalysis): Double {
-  val operators =
-    file.nodes.filter { it.type.startsWith("T-") && it.text in OPERATOR_TEXT }.map { it.text }
-  val operands =
-    file.nodes
-      .filter {
-        it.type.startsWith("T-") &&
-          (it.type.contains("Identifier") ||
-            it.type.contains("Literal") ||
-            it.type.contains("StrText"))
-      }
-      .map { it.text }
-      .filter { it.isNotBlank() }
-  val length = operators.size + operands.size
-  val vocabulary = operators.toSet().size + operands.toSet().size
-  return if (length == 0 || vocabulary <= 1) 0.0 else length * log2(vocabulary.toDouble())
-}
-
 private fun mi(volume: Double, complexity: Int, sloc: Int, commentsPct: Double): Double {
   if (volume <= 0.0 || sloc <= 0) return 100.0
   val raw =
@@ -387,18 +373,6 @@ private fun mi(volume: Double, complexity: Int, sloc: Int, commentsPct: Double):
       50.0 * sin(sqrt(2.46 * Math.toRadians(commentsPct)))
   return (raw * 100.0 / 171.0).coerceIn(0.0, 100.0)
 }
-
-private fun sourceLines(source: String): Int =
-  source.lineSequence().count {
-    val line = it.trim()
-    line.isNotEmpty() && !line.startsWith("//")
-  }
-
-private fun commentLines(source: String): Int =
-  source.lineSequence().count {
-    val line = it.trim()
-    line.startsWith("//") || line.startsWith("/*") || line.startsWith("*")
-  }
 
 private fun hasKdoc(source: String, offset: Int): Boolean =
   KDOC_BEFORE_DECLARATION.containsMatchIn(source.substring(0, offset))
@@ -508,35 +482,4 @@ private val BUILTIN_TYPES =
     "MutableList",
     "MutableMap",
     "MutableSet",
-  )
-private val OPERATOR_TEXT =
-  setOf(
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "=",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-    "==",
-    "===",
-    "!=",
-    "!==",
-    "<",
-    ">",
-    "<=",
-    ">=",
-    "&&",
-    "||",
-    "?:",
-    "++",
-    "--",
-    "in",
-    "!in",
-    "is",
-    "!is",
   )
