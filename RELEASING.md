@@ -17,19 +17,17 @@ That run publishes every automated artifact:
 Release (dry_run off)
   → JReleaser deploy            → Maven Central (14 library modules + both plugins)
   → gh release create           → GitHub prerelease + JVM zip/tar (mfcqi-<version>.zip/.tar)
-  → dispatch native.yml         → linux-x64 / macos-arm64 / windows-x64 native binaries → attached
+  → dispatch native.yml         → linux-x64 / macos-arm64 / macos-x64 / windows-x64 binaries → attached
        → publish-packages       → Homebrew tap + Scoop bucket bumped to the new version
-  → build-macos-intel.sh        → macos-x64 → Homebrew install test → promote final release
+       → promote                → Homebrew install + smoke test on Intel macOS → final release
 ```
 
 The version flows automatically into Maven coordinates, `--version`, the SARIF report, the JVM
 dist filenames, the native-binary release assets, the auto-created `v<version>` tag, and the
 Homebrew/Scoop manifests.
 
-After `native.yml` finishes, run `scripts/build-macos-intel.sh v<version>` on an Intel Mac. A
-release remains marked as a prerelease until this required final step builds and uploads the Intel
-binary, passes the real-repository smoke suite, updates the formula, passes a fresh Homebrew
-install/test, and promotes the release.
+The release stays a prerelease until the `promote` job of `native.yml` has installed it from Homebrew
+on Intel macOS and passed the real-repository smoke suite. There is no manual step.
 
 ## What gets published where
 
@@ -38,8 +36,7 @@ install/test, and promotes the release.
 | 14 library modules (`mfcqi-core`, …, `mfcqi-security-bytecode`, `mfcqi-maven-plugin`) | Maven Central (`com.integrallis`) | `release.yml` (JReleaser) |
 | Gradle plugin (`com.integrallis.mfcqi`) — plugin jar + marker | Maven Central | `release.yml` (JReleaser) |
 | CLI JVM distribution (`mfcqi-<v>.zip`/`.tar`, needs a JRE) | GitHub release | `release.yml` (`gh`) |
-| CLI native binaries (linux-x64, macos-arm64, windows-x64) | GitHub release | `native.yml` (GraalVM) |
-| CLI native binary (macos-x64) | GitHub release | `scripts/build-macos-intel.sh` (GraalVM) |
+| CLI native binaries (linux-x64, macos-arm64, macos-x64, windows-x64) | GitHub release | `native.yml` (GraalVM) |
 | Homebrew formula | `integrallis/homebrew-tap` | `native.yml` → `publish-packages` |
 | Scoop manifest | `integrallis/scoop-bucket` | `native.yml` → `publish-packages` |
 
@@ -123,12 +120,13 @@ MFCQI_PARALLELISM=4 scripts/smoke-real-repos.sh
 ```
 
 GraalVM native-image **cannot cross-compile**, so each binary is built on its own platform. CI
-covers linux-x64 (ubuntu), macos-arm64 (macos-15), and windows-x64. **macOS Intel** is omitted
-(GitHub Intel-mac runners are scarce/unreliable); after `native.yml` finishes, a maintainer builds
-it on Intel hardware with [`scripts/build-macos-intel.sh`](scripts/build-macos-intel.sh). The script
-uploads the binary and updates the Homebrew tap, after which Homebrew, `install.sh`, and direct
-download all serve it. It then verifies a fresh Homebrew installation on Intel before promoting
-the prerelease to a final release. Intel-mac users can otherwise use the JVM zip.
+covers linux-x64 (ubuntu), macos-arm64 (macos-15), macos-x64 (macos-15-intel), and windows-x64.
+
+`macos-15-intel` is expected to be GitHub's last Intel image, supported until about August 2027. If
+it is unavailable, remove it and the `promote` job from `native.yml`, and after that workflow run
+[`scripts/build-macos-intel.sh v<version>`](scripts/build-macos-intel.sh) on an Intel Mac. The script
+builds and uploads the binary, updates the Homebrew tap, verifies the installation, and promotes the
+release. It expects the formula to have an Intel block or the placeholder comment it replaces.
 
 ### Regenerating the native-image config
 
@@ -165,8 +163,7 @@ from `gradle.properties` at deploy time, and re-publishes on `release: published
   recreate only the GitHub release (Central is already done; re-deploying would collide).
 - **`native.yml` didn't auto-fire?** Check `PACKAGES_PUBLISH_TOKEN` has **Actions: write** on this
   repo; otherwise dispatch `native.yml` manually with the tag.
-- **Release still marked as a prerelease?** The Intel build/Homebrew verification has not completed;
-  run `scripts/build-macos-intel.sh v<version>` on the Intel release machine and fix any failure
-  before promoting it.
+- **Release still marked as a prerelease?** A `native.yml` job failed, or
+  `PACKAGES_PUBLISH_TOKEN` is missing. Fix the cause and re-run the failed jobs.
 - **Logs:** `release.yml` uploads `jreleaser-logs` (with `out/jreleaser/trace.log`) as a run
   artifact on failure.
