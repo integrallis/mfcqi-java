@@ -14,11 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed metric is distinguishable from a genuine zero. API: `MFCQICalculator.lastMetricStatuses()`.
 - Cross-language parity tests: Java translations of small Python programs are scored against the
   Python edition's results.
-- **Real bytecode SAST for security** (`mfcqi-security-bytecode`): SpotBugs + FindSecBugs analyze
-  compiled bytecode for both Java and Kotlin, replacing the syntactic security heuristics. The
-  Gradle and Maven plugins enable it automatically when the project is compiled
-  (`mfcqi { bytecodeSecurity = true }` / `-Dmfcqi.bytecodeSecurity`); it falls back to source-based
-  scanning when no classes are present. SpotBugs is kept off the native-CLI / GraalVM path.
 
 ### Fixed
 - Files using records, text blocks, switch expressions, pattern matching, or sealed types are now
@@ -27,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defaults, are now enforced. They previously matched no metric and were ignored.
 - Scores no longer depend on parent directory names: a project under `build/` scored 0.0, one under
   `test*/` got a perfect cognitive score, and `test_*/` disabled secret detection.
+- Secret detection skips build output, dependencies, `.git` and IDE files. Analyzing a built project
+  from its root (`analyze .`) reported hashes in generated files as secrets and scored 0.0 for
+  secrets. Hidden files such as `.env` are still scanned.
+- Placeholders in URLs, such as `https://user:${TOKEN}@host`, are no longer reported as secrets.
 
 ### Changed
 - The score now uses the metric weights, as `README.md` describes. They were defined but ignored, so
@@ -50,6 +49,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   constructs as radon (replacing the x5 correction), Maintainability Index uses logical lines and
   excludes Javadoc, duplication ignores punctuation-only lines, LCOM follows helper calls, CBO
   counts `new`, MHF counts constructors, and OO metrics cover records and enums.
+
+## [0.7.0] - 2026-07-02
+
+### Added
+- **Real bytecode SAST for security** (`mfcqi-security-bytecode`): SpotBugs + FindSecBugs analyze
+  compiled bytecode for both Java and Kotlin, replacing the syntactic security heuristics. The
+  Gradle and Maven plugins enable it automatically when the project is compiled
+  (`mfcqi { bytecodeSecurity = true }` / `-Dmfcqi.bytecodeSecurity`); it falls back to source-based
+  scanning when no classes are present. SpotBugs is kept off the native-CLI / GraalVM path.
+
+### Changed
 - `SecurityMetric` now accepts a `SecurityScanner` (source or bytecode), reusing its CVSS-density
   scoring across strategies.
 
